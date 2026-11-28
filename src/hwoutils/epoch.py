@@ -14,6 +14,7 @@ is applied, and mixing scales raises.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -34,9 +35,15 @@ class Epoch:
 
     Frozen and hashable, so it can be a static (non-traced) field of a model.
 
+    The split is canonical: ``jd1`` is integer-valued and ``jd2`` lies in
+    ``[-0.5, 0.5)``, formed with an error-free two-sum so the instant is
+    preserved. The stored parts therefore need not echo the arguments, and two
+    epochs on the same scale are equal exactly when they name the same instant.
+    Epochs on different scales are never equal; no scale conversion is applied.
+
     Attributes:
-        jd1: First part of the Julian date [d].
-        jd2: Second part of the Julian date [d].
+        jd1: Integer-valued part of the Julian date [d].
+        jd2: Remainder of the Julian date in ``[-0.5, 0.5)`` [d].
         scale: Time scale label, one of ``tdb``, ``tt``, ``tcb``, ``tai``, ``utc``.
     """
 
@@ -45,9 +52,25 @@ class Epoch:
     scale: str = "tdb"
 
     def __post_init__(self):
-        """Store host floats and validate the scale label."""
-        object.__setattr__(self, "jd1", float(self.jd1))
-        object.__setattr__(self, "jd2", float(self.jd2))
+        """Store the canonical split as host floats and validate the scale label.
+
+        Raises:
+            ValueError: If a part is not finite or the scale is unknown.
+        """
+        jd1, jd2 = float(self.jd1), float(self.jd2)
+        if not (math.isfinite(jd1) and math.isfinite(jd2)):
+            raise ValueError(f"jd1 and jd2 must be finite, got {jd1!r} and {jd2!r}")
+        s = jd1 + jd2
+        bb = s - jd1
+        e = (jd1 - (s - bb)) + (jd2 - bb)
+        day = math.floor(s + 0.5)
+        frac = (s - day) + e
+        if frac >= 0.5:
+            day, frac = day + 1.0, frac - 1.0
+        elif frac < -0.5:
+            day, frac = day - 1.0, frac + 1.0
+        object.__setattr__(self, "jd1", float(day))
+        object.__setattr__(self, "jd2", frac)
         if self.scale not in _SCALES:
             raise ValueError(f"scale must be one of {_SCALES}, got {self.scale!r}")
 

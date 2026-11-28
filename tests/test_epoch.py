@@ -7,11 +7,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from hwoutils import PrecisionError, elapsed_seconds
 from hwoutils.constants import d2s
 from hwoutils.epoch import Epoch, days_to_seconds, seconds_to_days
 from hwoutils.testing import ulps
+
+_MJD = 2400000.5
 
 
 class _TwoPart:
@@ -56,6 +60,7 @@ def test_static_metadata_scale_checks_and_unit_changes():
     """Fails if the epoch is mutable, unhashable, or lets time scales mix."""
     epoch = Epoch(2460000, 0.5, "tt")
     assert type(epoch.jd1) is float
+    assert epoch == Epoch(2460000.0, 0.5, "tt")
     assert hash(epoch) == hash(Epoch(2460000.0, 0.5, "tt"))
     with pytest.raises(dataclasses.FrozenInstanceError):
         epoch.jd1 = 0.0
@@ -71,6 +76,67 @@ def test_static_metadata_scale_checks_and_unit_changes():
     assert epoch.days(jd=later.jd(t_later)) == t_later + later.days_between(epoch)
     assert days_to_seconds(0.5) == 43200.0
     assert seconds_to_days(43200.0) == 0.5
+
+
+def test_equal_instants_are_equal_with_equal_hashes():
+    """Fails if the split is stored as given: the same instant then compares unequal."""
+    a, b = Epoch(2460000.0, 0.5), Epoch(2460000.5, 0.0)
+    assert a == b
+    assert hash(a) == hash(b)
+    assert (a.jd1, a.jd2) == (b.jd1, b.jd2) == (2460001.0, -0.5)
+    assert Epoch(2400000.5, 60000.0).jd2 == -0.5
+    assert a != Epoch(2460000.5, 0.0, "tt")
+    # the two-sum keeps a remainder far below the ulp of the sum
+    tiny = Epoch(2460000.0, 1e-12)
+    assert (tiny.jd1, tiny.jd2) == (2460000.0, 1e-12)
+    # a remainder just under a half day rounds the sum up to .5; the carry step
+    # returns the remainder to the half-open interval
+    edge = Epoch(2460000.0, 0.5 - 2.0**-40)
+    assert (edge.jd1, edge.jd2) == (2460000.0, 0.5 - 2.0**-40)
+    assert a != Epoch(2460000.5, 1e-9)
+    assert a.days_between(Epoch(2460000.5, 1e-9)) != 0.0
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    d=st.integers(2_400_000, 2_500_000),
+    f=st.integers(-(2**19), 2**19).map(lambda n: n / 2**20),
+    k=st.integers(-4, 4),
+)
+def test_canonical_split_is_unique_and_idempotent(d, f, k):
+    """Fails if two exact splits of one instant keep different stored parts."""
+    a = Epoch(float(d), f)
+    b = Epoch(d + k / 2, f - k / 2)
+    assert a == b
+    assert hash(a) == hash(b)
+    assert a.jd1 == round(a.jd1)
+    assert -0.5 <= a.jd2 < 0.5
+    again = Epoch(a.jd1, a.jd2)
+    assert (again.jd1, again.jd2) == (a.jd1, a.jd2)
+    assert a.days_between(b) == 0.0
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    jd1=st.floats(2.4e6, 2.5e6),
+    jd2=st.floats(-3.0, 3.0),
+)
+def test_arbitrary_parts_canonicalize_without_moving_the_instant(jd1, jd2):
+    """Fails if the two-sum loses the instant or the interval is left."""
+    e = Epoch(jd1, jd2)
+    assert e.jd1 == round(e.jd1)
+    assert -0.5 <= e.jd2 < 0.5
+    assert abs((e.jd1 - jd1) + (e.jd2 - jd2)) <= 2.0**-52 * abs(e.jd1)
+    again = Epoch(e.jd1, e.jd2)
+    assert (again.jd1, again.jd2) == (e.jd1, e.jd2)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("part", ["jd1", "jd2"])
+def test_non_finite_parts_are_refused(part, bad):
+    """Fails if a non-finite part is stored."""
+    with pytest.raises(ValueError, match="finite"):
+        Epoch(**{part: bad})
 
 
 @pytest.mark.parametrize(
@@ -127,6 +193,22 @@ def test_exactly_one_date_argument(kwargs):
         Epoch(2461000.5).days(**kwargs)
     with pytest.raises(ValueError, match="exactly one"):
         Epoch(2461000.5).days(_TwoPart(2461000.5, 0.0), jd=2461000.5)
+
+
+def test_days_agree_with_the_unsplit_values_to_one_ulp():
+    """Fails if the canonical split changes days(jd=), days(mjd=) or jd()."""
+    jd1, jd2 = 2460000.0, 0.3
+    old_days = np.array([2460010.7, 2467305.375]) - jd1 - jd2
+    epoch = Epoch(jd1, jd2)
+    got = epoch.days(jd=np.array([2460010.7, 2467305.375]))
+    ulp = np.spacing(2.46e6)  # one float64 ulp of a Julian date
+    np.testing.assert_allclose(got, old_days, rtol=0, atol=ulp)
+    got_mjd = epoch.days(mjd=np.array([60010.2, 67304.875]))
+    ref = (np.array([60010.2, 67304.875]) - (jd1 - _MJD)) - jd2
+    np.testing.assert_allclose(got_mjd, ref, rtol=0, atol=ulp)
+    np.testing.assert_allclose(
+        epoch.jd(old_days), [2460010.7, 2467305.375], rtol=0, atol=ulp
+    )
 
 
 def test_astropy_time_still_works_and_scale_mismatch_raises():
