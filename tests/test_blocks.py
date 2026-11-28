@@ -5,10 +5,17 @@ from types import MappingProxyType
 from typing import ClassVar
 
 import equinox as eqx
+import jax
 import jax.numpy as jnp
 import pytest
 
-from hwoutils.blocks import AbstractBlock, block_order, check_ties, check_writers
+from hwoutils.blocks import (
+    AbstractBlock,
+    Tie,
+    block_order,
+    check_ties,
+    check_writers,
+)
 from hwoutils.model_paths import ancestors, assign, join, paths_overlap, resolve
 
 
@@ -291,3 +298,127 @@ def test_check_ties_follows_name_keys_and_canonical_reads(named_parent):
         check_ties(named_parent, {inside: (inside,)})
     writes = {"source": ("nodes[first].a",), "derived": ("nodes[0].b",)}
     check_ties(named_parent, writes, reads={"derived": ("nodes[00].a",)})
+
+
+class _Gauss(eqx.Module):
+    """A minimal scalar-event law with the distribution interface a Tie reads."""
+
+    mean: jnp.ndarray
+    scale: float = 0.5
+    event_dim = 0
+    bounds = "real"
+
+    def support(self):
+        return jnp.full_like(self.mean, -jnp.inf), jnp.full_like(self.mean, jnp.inf)
+
+    def log_prob(self, value):
+        return -0.5 * ((value - self.mean) / self.scale) ** 2
+
+    def sample(self, key, sample_shape=()):
+        shape = (*sample_shape, *self.mean.shape)
+        return self.mean + self.scale * jax.random.normal(key, shape)
+
+
+class _Leaves(eqx.Module):
+    cams: tuple
+
+
+def _tie_model(first=0.9, second=0.9, shape=()):
+    return _Leaves(
+        (
+            jnp.full(shape, first),
+            jnp.full(shape, second),
+            jnp.full(shape, 0.5),
+        )
+    )
+
+
+def _tie(shape=(), **kwargs):
+    law = _Gauss(jnp.full(shape, 1.0))
+    return Tie("cams[0]", ("cams[1]",), law, **kwargs)
+
+
+def test_tie_forward_writes_the_value_to_every_path():
+    """Fails if the value reaches only the owned path, or reaches a path not tied.
+
+    Truth: exact copies of the coordinate on ``writes`` and nothing else.
+    """
+    tie = Tie("cams[0]", ["cams[1]"], _Gauss(jnp.asarray(1.0)))
+    assert tie.writes == ("cams[0]", "cams[1]") and tie.reads == ()
+    model = _tie_model()
+    written = tie.forward({"value": jnp.asarray(1.25)}, model)
+    assert set(written) == {"cams[0]", "cams[1]"}
+    for path, value in written.items():
+        model = assign(model, path, value)
+    assert [float(leaf) for leaf in model.cams] == [1.25, 1.25, 0.5]
+    with pytest.raises(ValueError, match="shape"):
+        tie.forward({"value": jnp.ones(3)}, model)
+
+
+def test_tie_inverse_reads_the_owned_leaf_and_refuses_unequal_leaves():
+    """Fails if inverse accepts a model whose tied leaves differ.
+
+    Truth: the shared value on equal leaves; a refusal, or NaN under a trace.
+    """
+    tie = _tie()
+    assert float(tie.inverse(_tie_model())["value"]) == pytest.approx(0.9)
+    unequal = _tie_model(0.9, 0.8)
+    with pytest.raises(ValueError, match="different values"):
+        tie.inverse(unequal)
+    with pytest.raises(ValueError, match="different values"):
+        jax.eval_shape(lambda: tie.inverse(unequal))
+    assert not jnp.isfinite(jax.jit(lambda m: tie.inverse(m)["value"])(unequal))
+    assert jnp.isfinite(jax.jit(lambda m: tie.inverse(m)["value"])(_tie_model()))
+    with pytest.raises(ValueError, match="shape"):
+        tie.inverse(_Leaves((jnp.zeros(()), jnp.zeros(2), jnp.zeros(()))))
+
+
+def test_tie_round_trips_an_array_leaf_and_samples_its_shape():
+    """Fails if the density, draw or round trip ignore the leaf shape.
+
+    Truth: sum of the law over the leaf; one independent draw per element.
+    """
+    tie = _tie(shape=(3,))
+    model = _tie_model(shape=(3,))
+    x = tie.inverse(model)
+    assert x["value"].shape == (3,)
+    assert float(tie.log_prob(x, model)) == pytest.approx(3 * -0.5 * (0.1 / 0.5) ** 2)
+    draw = tie.sample(jax.random.key(0), model)["value"]
+    assert draw.shape == (3,) and len(set(map(float, draw))) == 3
+    scalar = Tie("cams[0]", ("cams[1]",), _Gauss(jnp.asarray(1.0)))
+    assert scalar.sample(jax.random.key(0), model)["value"].shape == (3,)
+
+
+def test_tie_is_refused_when_it_is_not_a_tie():
+    """Fails if an empty, repeated or vector-event tie can be built."""
+    law = _Gauss(jnp.asarray(1.0))
+    with pytest.raises(ValueError, match="at least one"):
+        Tie("cams[0]", (), law)
+    with pytest.raises(ValueError, match="twice"):
+        Tie("cams[0]", ("cams[0]",), law)
+    vector = _Gauss(jnp.ones(2))
+    object.__setattr__(vector, "event_dim", 1)
+    with pytest.raises(ValueError, match="scalar events"):
+        Tie("cams[0]", ("cams[1]",), vector)
+
+
+def test_tie_claims_every_path_and_compares_by_layout():
+    """Fails if a second entry on a tied path is allowed or layouts compare wrongly.
+
+    Truth: the writers check names the tied path; layout is type, owns and also.
+    """
+    tie = _tie()
+    with pytest.raises(ValueError, match=r"cams\[1\].*two writers"):
+        check_writers({"cams[0]": tie}, leaf_paths=["cams[1]"])
+    other = _Block("cams[1]", writes=("cams[1]",))
+    with pytest.raises(ValueError, match=r"cams\[1\].*two writers"):
+        check_writers({"cams[0]": tie, "cams[1]": other})
+    assert tie.same_layout(Tie("cams[0]", ("cams[1]",), _Gauss(jnp.asarray(2.0))))
+    assert not tie.same_layout(Tie("cams[0]", ("cams[2]",), tie.law))
+    assert not tie.same_layout(other)
+    assert tie.same_map(Tie("cams[0]", ("cams[1]",), _Gauss(jnp.asarray(2.0))))
+    assert tie.walls == ()
+    bounded = _Gauss(jnp.asarray(1.0))
+    object.__setattr__(bounded, "bounds", "lower")
+    walled = Tie("cams[0]", ("cams[1]",), bounded)
+    assert walled.walls == ("value",) and not tie.same_map(walled)

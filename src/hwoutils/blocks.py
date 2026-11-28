@@ -17,6 +17,9 @@ The node's library declares the tie and the host checks it, so neither names the
 other. The module knows no domain: orbit, disk and composition blocks subclass
 :class:`AbstractBlock` in the libraries that own them. Needs the ``hwoutils[jax]``
 extra.
+
+:class:`Tie` is the one concrete block here: it writes one value to several leaves of
+equal shape, so a fit frees them as one.
 """
 
 from abc import abstractmethod
@@ -24,10 +27,19 @@ from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 import equinox as eqx
+import jax
+import jax.numpy as jnp
 from jax import Array
 from jax.typing import ArrayLike
 
-from hwoutils.model_paths import ancestors, canonical_path, join, paths_overlap
+from hwoutils.leaves import is_traced
+from hwoutils.model_paths import (
+    ancestors,
+    canonical_path,
+    join,
+    paths_overlap,
+    resolve,
+)
 
 
 class AbstractBlock(eqx.Module):
@@ -393,3 +405,181 @@ def check_ties(
                             f"entry that reads it writes: add a block that writes "
                             f"{target!r} from {source!r}"
                         )
+
+
+class Tie(AbstractBlock):
+    """One free value written to several leaves of equal shape.
+
+    The single coordinate ``value`` is the value of the leaf at ``owns``; ``forward``
+    writes it to ``owns`` and to every path in ``also``. A fit that frees a tie frees
+    one value, so the leaves cannot drift apart and a second free entry on any of the
+    paths is refused as a second writer. The density is ``law`` evaluated at the value,
+    summed over the leaf.
+
+    ``law`` is any distribution with scalar events: ``log_prob(value)``,
+    ``sample(key, sample_shape)``, ``support()`` and a ``bounds`` string, such as a
+    ``priorities`` distribution. Its parameters are scalars or have the shape of the
+    leaf. A law with bounded support makes the block list ``value`` in :attr:`walls`,
+    because the coordinate is the leaf value itself, with no map onto the real line.
+
+    :meth:`inverse` reads ``owns`` only, and only after checking that every tied leaf
+    equals it: a model whose tied leaves differ has no single coordinate, so a
+    concrete model is refused with ``ValueError`` (also when a host reads the shape
+    of the coordinates with ``jax.eval_shape``) and, for leaves that are traced
+    arguments, where a refusal cannot be raised, the coordinate is NaN.
+
+    Attributes:
+        owns: Path of the leaf whose value is the coordinate; the key of the entry.
+        also: Further paths that receive the same value.
+        law: Distribution of the value.
+    """
+
+    owns: str = eqx.field(static=True)
+    also: tuple[str, ...] = eqx.field(static=True, converter=tuple)
+    law: object
+
+    def __check_init__(self):
+        """Refuse an empty or repeated path list and a law with a vector event."""
+        if not self.also:
+            raise ValueError("a tie needs at least one path in also")
+        paths = (self.owns, *self.also)
+        if len(set(paths)) != len(paths):
+            raise ValueError(f"a tie names a path twice: {paths}")
+        if getattr(self.law, "event_dim", 0) != 0:
+            raise ValueError("a tie takes a law with scalar events (event_dim 0)")
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """None: the written value does not depend on the model."""
+        return ()
+
+    @property
+    def writes(self) -> tuple[str, ...]:
+        """The owned leaf first, then every tied leaf."""
+        return (self.owns, *self.also)
+
+    @property
+    def coordinate_names(self) -> tuple[str, ...]:
+        """The single coordinate, ``value``."""
+        return ("value",)
+
+    @property
+    def walls(self) -> tuple[str, ...]:
+        """``value`` when the law is bounded, since the coordinate is not mapped."""
+        return () if self.law.bounds == "real" else ("value",)
+
+    def _leaves(self, model):
+        """The owned leaf and the tied leaves, refusing a shape that differs."""
+        owned = jnp.asarray(resolve(model, self.owns))
+        tied = [jnp.asarray(resolve(model, path)) for path in self.also]
+        for path, leaf in zip(self.also, tied, strict=True):
+            if leaf.shape != owned.shape:
+                raise ValueError(
+                    f"tied leaf {path!r} has shape {leaf.shape}, but {self.owns!r} "
+                    f"has shape {owned.shape}"
+                )
+        return owned, tied
+
+    def forward(self, x, model) -> dict[str, object]:
+        """Return the value for every path in ``writes``.
+
+        Args:
+            x: Coordinates, ``{"value": array}`` with the shape of the owned leaf.
+            model: Model holding the tied leaves.
+
+        Returns:
+            Mapping from each path in ``writes`` to the value.
+
+        Raises:
+            ValueError: If a tied leaf of ``model`` has a shape other than the
+                value's.
+        """
+        value = jnp.asarray(x["value"])
+        for path in self.writes:
+            shape = jnp.shape(resolve(model, path))
+            if shape != value.shape:
+                raise ValueError(
+                    f"tied leaf {path!r} has shape {shape}, but the value has "
+                    f"shape {value.shape}"
+                )
+        return dict.fromkeys(self.writes, value)
+
+    def inverse(self, model) -> dict[str, Array]:
+        """Return the value of the owned leaf, after checking the tied leaves match it.
+
+        Args:
+            model: Model whose tied leaves hold one value.
+
+        Returns:
+            ``{"value": array}``; NaN where a traced model's tied leaves differ.
+
+        Raises:
+            ValueError: If a concrete ``model`` has a tied leaf of another shape or
+                with another value than the owned leaf.
+        """
+        owned, tied = self._leaves(model)
+        with jax.ensure_compile_time_eval():
+            differ = jnp.zeros((), bool)
+            for leaf in tied:
+                differ = differ | jnp.any(leaf != owned)
+        if is_traced(differ):
+            return {"value": jnp.where(differ, jnp.nan, owned)}
+        if bool(differ):
+            raise ValueError(
+                f"the leaves tied to {self.owns!r} hold different values: "
+                f"{self.also}; set them equal before freeing the tie"
+            )
+        return {"value": owned}
+
+    def log_prob(self, x, model) -> Array:
+        """Return the log density of the value, summed over the leaf.
+
+        Args:
+            x: Coordinates, ``{"value": array}``.
+            model: Unused; the density does not read the model.
+
+        Returns:
+            Scalar log density, ``-inf`` outside the law's support.
+        """
+        return jnp.sum(self.law.log_prob(jnp.asarray(x["value"])))
+
+    def sample(self, key, model) -> dict[str, Array]:
+        """Return one draw of the value, with the shape of the owned leaf.
+
+        Args:
+            key: JAX PRNG key.
+            model: Model holding the owned leaf, which sets the shape.
+
+        Returns:
+            ``{"value": array}``; elements are independent where the law's
+            parameters are scalars and the leaf is an array.
+        """
+        shape = jnp.shape(resolve(model, self.owns))
+        covered = jnp.ndim(self.law.support()[0])
+        return {"value": self.law.sample(key, shape[: len(shape) - covered])}
+
+    def same_layout(self, other) -> bool:
+        """Whether ``other`` is a tie with the same owned path and tied paths.
+
+        Args:
+            other: Block to compare with.
+
+        Returns:
+            True when type, ``owns`` and ``also`` match; the law is not compared.
+        """
+        return (
+            type(other) is type(self)
+            and other.owns == self.owns
+            and other.also == self.also
+        )
+
+    def same_map(self, other) -> bool:
+        """Whether ``same_layout`` holds and the law has the same kind of bounds.
+
+        Args:
+            other: Block to compare with.
+
+        Returns:
+            True when the layouts match and both laws are bounded alike.
+        """
+        return self.same_layout(other) and self.law.bounds == other.law.bounds
