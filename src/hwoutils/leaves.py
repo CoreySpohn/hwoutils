@@ -333,14 +333,18 @@ def _as_leaf(x, precision, *, bulk=False):
 def as_bulk_leaf(x: Any) -> jax.Array:
     """Store a real or complex bulk table, preserving a narrower input dtype.
 
-    Readers cast the stored table with ``like(table, owner)`` at use.
+    Readers cast the stored table with ``like(table, owner)`` at use. None
+    stays None, so an optional table can declare this converter and keep its
+    bulk waiver.
 
     Args:
-        x: The table to store.
+        x: The table to store, or None.
 
     Returns:
-        A strongly typed floating or complex JAX array.
+        A strongly typed floating or complex JAX array, or None.
     """
+    if x is None:
+        return None
     _refuse_key(x, "as_bulk_leaf")
     return _as_bulk_leaf(x, _source_dtype(x), float_dtype())
 

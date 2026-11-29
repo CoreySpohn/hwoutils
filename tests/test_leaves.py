@@ -207,6 +207,23 @@ def test_converter_preserves_strong_arrays_and_tracers(precision):
     )
 
 
+class _OptionalCube(eqx.Module):
+    """An owned Module with an optional declared bulk field."""
+
+    __module__ = "skyscapes._standin"
+    cube: jax.Array | None = eqx.field(converter=as_bulk_leaf)
+    scale: jax.Array = eqx.field(converter=as_float_leaf)
+
+
+def test_optional_bulk_field_keeps_none_and_its_waiver(precision):
+    """Exact type basis. Fails if None becomes a NaN table, or if a narrow
+    cube on an optional bulk field is reported as mixed precision."""
+    assert _OptionalCube(None, 1.0).cube is None
+    held = _OptionalCube(np.ones(2, dtype=np.float32), 1.0)
+    assert held.cube.dtype == np.float32 and held.scale.dtype == precision
+    assert check_tree(held) == ()
+
+
 def test_bulk_reader_and_owner_precision(precision):
     """A narrow complex table keeps both components and follows its reader."""
     x64 = precision == np.float64
