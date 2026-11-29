@@ -127,14 +127,16 @@ print(grid, grid.array().dtype)
 
 ## The pytest plugin
 
-A library suite can record every violation of the rule that its tests construct. Load the plugin from the
+A library suite refuses every violation of the rule that its tests construct. Load the plugin from the
 suite's `tests/conftest.py`:
 
 ```python notest
 pytest_plugins = ["hwoutils.leaves_contract"]
 ```
 
-The terminal summary lists each violating field once with the number of constructions, and
-`--leaf-report PATH` writes the records as JSON. The plugin records and never raises, because a raise during
-construction would be swallowed by a library `try` or matched by `pytest.raises`. Set the packages to check
-with the `leaf_contract_packages` ini option; the default is the project name.
+A Module of the library that carries a NumPy leaf, a Python number, a weak array, an unsupported floating
+dtype or mixed working precision raises `LeafContractError` from its construction. A library `try` or a
+`pytest.raises` can swallow that error, so the plugin also fails the test whose phase built the Module, even
+when the error was caught. The terminal summary lists each violating field once with the number of
+constructions, and `--leaf-report PATH` writes the records as JSON. Set the packages to check with the
+`leaf_contract_packages` ini option; the default is the project name.

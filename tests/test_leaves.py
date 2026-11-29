@@ -372,31 +372,35 @@ class Raw(eqx.Module):
 def library_call():
     try:
         return Raw(np.ones(2))
-    except ValueError:
+    except Exception:
         return None
 
 
 def test_inside_raises():
-    with pytest.raises(ValueError, match="expected"):
+    with pytest.raises(TypeError):
         Raw(np.ones(2))
-        raise ValueError("expected")
 
 
 def test_inside_library_try():
-    assert library_call() is not None
+    assert library_call() is None
 
 
 def test_mixed_fields():
     Raw((jnp.float32(1), jnp.float64(2)))
+
+
+def test_clean():
+    Raw(jnp.ones(2))
 """
 
 
-def test_plugin_records_and_never_raises(pytester, monkeypatch):
+def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch):
     """Exact count basis (test d).
 
-    A raw NumPy field built inside ``pytest.raises(ValueError)`` and inside a
-    library ``try/except ValueError`` is recorded for each test, and neither
-    test fails. Fails if the check raises during construction.
+    A raw NumPy field built inside ``pytest.raises(TypeError)`` and inside a
+    library ``try/except Exception``, and a mixed-precision Module, each fail
+    their test; a clean Module passes. Fails if the check does not raise, or if
+    a swallowed construction lets its test pass.
     """
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     # Under xdist the worker name would suffix the report file the nested run writes.
@@ -411,7 +415,7 @@ def test_plugin_records_and_never_raises(pytester, monkeypatch):
         "--precision=float64",
         f"--leaf-report={report}",
     )
-    result.assert_outcomes(passed=3)
+    result.assert_outcomes(passed=1, failed=3)
     data = json.loads(report.read_text())
     assert not data["errors"]
     mixed, numpy_leaf = data["violations"]
@@ -427,6 +431,9 @@ def test_plugin_records_and_never_raises(pytester, monkeypatch):
         "test_plugin_cases.py::test_mixed_fields",
     ]
     result.stdout.fnmatch_lines(["*test_plugin_cases.Raw.value: ndarray float64*x2"])
+    result.stdout.fnmatch_lines(
+        ["*leaf contract: a Module was built with a refused leaf*"]
+    )
 
 
 class Keyed(eqx.Module):
