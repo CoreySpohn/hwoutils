@@ -1,6 +1,8 @@
 """Floating precision of arrays and model pytrees."""
 
 import os
+from collections.abc import Callable
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -191,3 +193,98 @@ def require_float64(what: str, *trees) -> None:
         raise PrecisionError(remedy) from exc
     if dtype != np.float64:
         raise PrecisionError(remedy)
+
+
+def _is_float_leaf(x) -> bool:
+    return isinstance(x, np.ndarray | np.generic | jax.Array) and np.issubdtype(
+        x.dtype, np.inexact
+    )
+
+
+def _cast_host_leaf(x, dtype: np.dtype, what: str):
+    """Cast one floating leaf, keeping NumPy leaves NumPy, refusing overflow."""
+    target = complex_of(dtype) if np.iscomplexobj(x) else dtype
+    if x.dtype == target:
+        return x
+    if isinstance(x, jax.Array):
+        from hwoutils.leaves import _cast_inexact
+
+        return _cast_inexact(x, x.dtype, target)
+    with np.errstate(over="ignore", under="ignore"):
+        out = np.asarray(x).astype(target)
+    if np.finfo(out.dtype).bits < np.finfo(x.dtype).bits:
+        for before, after in ((x.real, out.real), (x.imag, out.imag)):
+            finite = np.isfinite(before)
+            if (finite & ~np.isfinite(after)).any() or (
+                finite & (before != 0) & (after == 0)
+            ).any():
+                raise ValueError(
+                    f"{what} does not fit {out.dtype.name}: choose a wider "
+                    "precision or rescale the quantity"
+                )
+    return out[()] if isinstance(x, np.generic) else out
+
+
+def host_build(
+    build: Callable[..., Any],
+    *args: Any,
+    dtype=None,
+    ref: Any = None,
+    what: str = "host build",
+) -> Any:
+    """Run a one-time float64 build on concrete values and cast its product.
+
+    The body runs once under ``jax.enable_x64()``, so float64 and the
+    quantities that need it (an epoch, a long baseline, a 1e-10 leakage sum)
+    stay exact; the product then leaves at its consumer's precision, so the
+    build adds no second dtype to the computation it feeds. Values created
+    with ``jnp`` inside ``build`` live on the default device. Close over
+    nothing that can be traced: pass every input as an argument.
+
+    Args:
+        build: Function of ``*args`` returning an array or pytree.
+        *args: Inputs of ``build``. A traced value among them is refused.
+        dtype: Real dtype (``float32`` or ``float64``) for the floating leaves
+            of the product. Give exactly one of ``dtype`` and ``ref``.
+        ref: Array or pytree whose precision (``precision_of``) the product
+            takes.
+        what: Name of the build, used in error messages.
+
+    Returns:
+        The product of ``build`` with floating and complex leaves cast to the
+        requested precision. NumPy leaves stay NumPy, JAX leaves stay JAX, and
+        integer, boolean and non-array leaves are returned unchanged. A float64
+        JAX leaf was made inside the scope and stays float64 when the process
+        has x64 off, as any array a scope leaves behind does.
+
+    Raises:
+        PrecisionError: If a traced input or product is found, or if the
+            precision is not float32 or float64.
+        TypeError: If neither or both of ``dtype`` and ``ref`` are given.
+        ValueError: If narrowing overflows or underflows a finite value.
+    """
+    from hwoutils.leaves import is_traced
+
+    if (dtype is None) == (ref is None):
+        raise TypeError("host_build needs exactly one of dtype and ref")
+    if any(is_traced(leaf) for leaf in jax.tree.leaves(args)):
+        raise PrecisionError(
+            f"{what} runs once on concrete values; a traced input was given. "
+            "Build it before jit, vmap or grad and pass the product in."
+        )
+    target = precision_of(ref) if dtype is None else np.dtype(dtype)
+    if target not in (np.float32, np.float64):
+        raise PrecisionError(f"Expected float32 or float64, got {target}.")
+    with jax.enable_x64():  # precision-ok: the one float64 build scope of the stack
+        product = build(*args)
+        leaves = jax.tree.leaves(product)
+        if any(is_traced(leaf) for leaf in leaves):
+            raise PrecisionError(
+                f"{what} was called under a trace and produced traced values; "
+                "run it on the host before jit."
+            )
+        out = jax.tree.map(
+            lambda x: _cast_host_leaf(x, target, what) if _is_float_leaf(x) else x,
+            product,
+        )
+    return out

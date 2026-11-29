@@ -85,3 +85,75 @@ assert precision.float_dtype().itemsize == 8
     env = os.environ.copy()
     env.pop("JAX_ENABLE_X64", None)
     subprocess.run([sys.executable, "-c", script], env=env, check=True)
+
+
+def _wide_build(x):
+    """A float64 build whose intermediate needs more than float32 resolves."""
+    n = np.asarray(x)
+    return {
+        "sum": jnp.asarray(n, dtype=np.float64) + 1e-12,
+        "host": n.astype(np.float64) + 1e-12,
+        "index": jnp.arange(3),
+        "flag": True,
+        "name": "kept",
+    }
+
+
+def test_host_build_refuses_tracer():
+    """Fails if a traced input reaches a one-time float64 build."""
+    with pytest.raises(hwoutils.PrecisionError, match="traced input"):
+        jax.jit(lambda x: hwoutils.host_build(_wide_build, x, dtype="float32"))(
+            jnp.ones(2)
+        )
+    with pytest.raises(hwoutils.PrecisionError, match="traced"):
+        jax.jit(lambda: hwoutils.host_build(lambda: jnp.ones(2), dtype="float32"))()
+
+
+def test_host_build_needs_one_target():
+    """Fails if the target precision is missing, doubled or unsupported."""
+    with pytest.raises(TypeError, match="exactly one"):
+        hwoutils.host_build(_wide_build, np.ones(2))
+    with pytest.raises(TypeError, match="exactly one"):
+        hwoutils.host_build(_wide_build, np.ones(2), dtype="float32", ref=jnp.ones(1))
+    with pytest.raises(hwoutils.PrecisionError, match="float32 or float64"):
+        hwoutils.host_build(_wide_build, np.ones(2), dtype="float16")
+
+
+def test_host_build_casts_floating_leaves_only():
+    """Fails if the product keeps the wide dtype or alters non-float leaves."""
+    out = hwoutils.host_build(_wide_build, np.ones(2), dtype="float32")
+    assert out["sum"].dtype == np.float32 and isinstance(out["sum"], jax.Array)
+    assert out["host"].dtype == np.float32 and isinstance(out["host"], np.ndarray)
+    assert np.issubdtype(out["index"].dtype, np.integer)
+    assert out["flag"] is True and out["name"] == "kept"
+
+
+def test_host_build_runs_wide_inside(precision):
+    """Fails if the body loses float64 or the product ignores the owner."""
+    x64 = precision == np.float64
+    ref = jnp.ones(1, precision.type)
+    seen = {}
+
+    def build(x):
+        seen["dtype"] = jnp.asarray(x).dtype
+        return jnp.asarray(x) + 1e-12
+
+    out = hwoutils.host_build(build, np.ones(2), ref=ref)
+    assert seen["dtype"] == np.float64
+    assert out.dtype == precision
+    assert jax.config.jax_enable_x64 == x64
+    if x64:
+        assert float(out[0]) == 1.0 + 1e-12
+        narrow = hwoutils.host_build(build, np.ones(2), dtype="float32")
+        assert narrow.dtype == np.float32
+    else:
+        wide = hwoutils.host_build(build, np.ones(2), dtype="float64")
+        assert wide.dtype == np.float64
+
+
+def test_host_build_refuses_overflow():
+    """Fails if narrowing silently turns a finite value into infinity."""
+    with pytest.raises(ValueError, match="float32"):
+        hwoutils.host_build(lambda: np.array([1e300]), dtype="float32")
+    with pytest.raises(ValueError, match="float32"):
+        hwoutils.host_build(lambda: jnp.asarray([1e300]), dtype="float32")

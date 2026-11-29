@@ -18,6 +18,7 @@ _EXPORTS = {
     "elapsed_seconds": "epoch",
     "enable_x64": "precision",
     "float_dtype": "precision",
+    "host_build": "precision",
     "interp_linear": "interpolation",
     "like": "precision",
     "precision_of": "precision",
