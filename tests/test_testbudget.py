@@ -492,12 +492,12 @@ def test_fixture_charge_only_reported_in_report_mode(project):
 
 
 SHARED_FIXTURE = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def built():
-    time.sleep(0.4)
+    fake_clock.advance(0.4)
     return 1
 
 @pytest.mark.parametrize("k", range(4))
@@ -506,7 +506,7 @@ def test_uses_built(built, k):
 """
 
 
-def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path):
+def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path, fake_clock):
     """Fails if a fixture shared by four tests charges its whole setup to one."""
     out = tmp_path / "budget.json"
     table = 'mode = "enforce"\nunit_s = 0.2\ncharge_fixture_setup = true'
@@ -515,8 +515,7 @@ def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path):
     assert result.ret == 0
     shares = [r["setup_share_s"] for r in json.loads(out.read_text())["records"]]
     assert len(shares) == 4
-    assert max(shares) == pytest.approx(min(shares), abs=0.01)
-    assert 0.09 < shares[0] < 0.2
+    assert shares == pytest.approx([0.1] * 4)
 
 
 DYNAMIC_FIXTURE = """
@@ -727,12 +726,12 @@ def test_shared_inner_behind_dynamic_wrappers_is_split(project, tmp_path, fake_c
 
 
 BODY_LOOKUP = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def costly():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 def test_first(request):
     request.getfixturevalue("costly")
@@ -742,10 +741,12 @@ def test_second(costly):
 """
 
 
-def test_fixture_set_up_in_a_test_body_is_not_charged_again(project, tmp_path):
+def test_fixture_set_up_in_a_test_body_is_not_charged_again(
+    project, tmp_path, fake_clock
+):
     """Fails if setup already inside one test's call time is charged to another."""
     _, shares = _charges(project, tmp_path, BODY_LOOKUP)
-    assert shares["test_second"] < 0.05
+    assert shares["test_second"] == pytest.approx(0.0)
 
 
 def test_rerun_attempts_count_as_one_user():
