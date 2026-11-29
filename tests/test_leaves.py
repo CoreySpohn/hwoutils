@@ -434,6 +434,8 @@ def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch)
     result.stdout.fnmatch_lines(
         ["*leaf contract: a Module was built with a refused leaf*"]
     )
+    # The construction itself raises, not only the report phase afterwards.
+    result.stdout.fnmatch_lines(["*LeafContractError*breaks the leaf rule*"])
 
 
 class Keyed(eqx.Module):
