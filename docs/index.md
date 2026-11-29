@@ -41,6 +41,7 @@ leaves
 memory
 testbudget
 internal_refs
+precision_guard
 migration
 ```
 

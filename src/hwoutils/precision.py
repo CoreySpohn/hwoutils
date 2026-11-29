@@ -118,8 +118,12 @@ def _convert_float_width(x):
     if x.dtype == np.float32:
         # Bits 0..22 count subnormal units. Arithmetic in float64 is exact.
         bits = jnp.abs(x).view(jnp.uint32)
-        wide = x.astype(jnp.float64)  # precision-ok: float64 result for normal values
-        units = bits.astype(jnp.float64)  # precision-ok: preserve float32 subnormals
+        wide = x.astype(
+            jnp.float64  # precision-ok: PREC-3 width converter, exact widening
+        )
+        units = bits.astype(
+            jnp.float64  # precision-ok: PREC-3 width converter, exact subnormal units
+        )
         subnormal = jnp.copysign(units * step, wide)
         return jnp.where(bits < (1 << single.nmant), subnormal, wide)
     # Round the magnitude to the nearest subnormal significand, ties to even.
@@ -284,7 +288,7 @@ def host_build(
     target = None if dtype is None else np.dtype(dtype)
     if target not in (None, np.float32, np.float64):
         raise PrecisionError(f"Expected float32 or float64, got {target}.")
-    with jax.enable_x64():  # precision-ok: the one float64 build scope of the stack
+    with jax.enable_x64():
         product = build(*args)
         leaves = jax.tree.leaves(product)
         if any(is_traced(leaf) for leaf in leaves):

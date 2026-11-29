@@ -2,9 +2,13 @@
 """Report precision-contract violations in Python source and tests.
 
 Run ``python -m hwoutils.precision_guard [--enforce] [FILE ...]`` or load
-this module through ``pytest_plugins``. Add ``# precision-ok: <reason>``
-on a finding's line to waive it. For pytest, use ``--precision-guard-enforce``
-or set ``precision_guard_enforce = true`` to make findings fail.
+this module through ``pytest_plugins``. Add
+``# precision-ok: PREC-<n> <condition>`` on a finding's line to waive it. The id
+must be the finding's own rule and must be on ``WAIVABLE``; a bare reason, an
+empty condition, or any other id waives nothing and is reported itself. A bare
+``enable_x64`` scope in ``src/`` is refused with no waiver: use
+``hwoutils.host_build``. For pytest, use ``--precision-guard-enforce`` or set
+``precision_guard_enforce = true`` to make findings fail.
 """
 
 from __future__ import annotations
@@ -19,7 +23,26 @@ import tokenize
 from pathlib import Path
 
 WAIVER = "precision-ok:"
-_WAIVER_COMMENT = re.compile(r"#\s*precision-ok:\s*\S")
+WAIVER_FORM = "# precision-ok: PREC-<n> <condition>"
+_WAIVER_COMMENT = re.compile(r"#\s*precision-ok\b")
+_WAIVER_PARSED = re.compile(r"#\s*precision-ok:\s*(PREC-\d+)\s+(\S.*)")
+# Guard rule -> the rule id it enforces.
+RULE_IDS = {
+    "x64-flag": "PREC-1",
+    "jnp-dtype": "PREC-3",
+    "small-tolerance": "PREC-12",
+    "default-close": "PREC-13",
+    "enable-x64": "PREC-14",
+    "test-x64": "PREC-17",
+}
+# Only a rule whose text allows an exception accepts a waiver: PREC-3 (a
+# host-side wide dtype). PREC-1, 12 (tag the constant instead), 13, 14 (use
+# hwoutils.host_build) and 17 allow none.
+WAIVABLE = frozenset({"PREC-3"})
+_SCOPE_OWNERS = {
+    ("hwoutils", "precision.py"),
+    ("hwoutils", "testing", "precision.py"),
+}
 _TOL_COMMENT = re.compile(r"#\s*tol:\s*(physical|statistical|algorithm),\s*\S")
 _TOLERANCES = {"atol", "rtol", "tol"}
 _DTYPES = {"float", "complex", "builtins.float", "builtins.complex"}
@@ -36,6 +59,7 @@ _BLOCKS = (
     ast.ClassDef,
     *(getattr(ast, name) for name in ("TryStar", "Match") if hasattr(ast, name)),
 )
+_SMALL_LIMIT = 1e-5  # tol: algorithm, above float32 eps 1.2e-7
 _FLAG_ATTRS = {"jax.config.jax_enable_x64", "jax.config.x64_enabled"}
 _FLAG_SETTERS = {
     "jax.enable_x64",
@@ -74,6 +98,15 @@ _MESSAGES = {
     "small-tolerance": "Derive the tolerance or use a named constant with a tol tag.",
     "default-close": "Specify both tolerances explicitly.",
     "test-x64": "Select the precision lane through the pytest plugin.",
+    "enable-x64": (
+        "A bare enable_x64 scope cannot be waived; build once through "
+        "hwoutils.host_build."
+    ),
+    "waiver-grammar": f"A waiver must read '{WAIVER_FORM}' with a nonempty condition.",
+    "waiver-id": (
+        "A waiver must name its own rule id, and only "
+        f"{', '.join(sorted(WAIVABLE))} accept waivers: fix the code instead."
+    ),
 }
 
 
@@ -123,7 +156,7 @@ def _small_float(node):
     return (
         isinstance(node, ast.Constant)
         and isinstance(node.value, float)
-        and 0 < abs(node.value) <= 1e-5  # precision-ok: threshold for this source rule
+        and 0 < abs(node.value) <= _SMALL_LIMIT
     )
 
 
@@ -133,7 +166,7 @@ class _Guard(ast.NodeVisitor):
         self.comments = comments
         self.is_test = scope == "tests"
         self.conftest = self.is_test and parts[-1] == "conftest.py"
-        self.flag_owner = scope == "src" and parts == ("hwoutils", "precision.py")
+        self.flag_owner = scope == "src" and parts in _SCOPE_OWNERS
         self.deferred = 0
         self.hits = set()
         self.numpy_names = set()
@@ -164,10 +197,21 @@ class _Guard(ast.NodeVisitor):
         lines = [node.lineno]
         if call is not None:
             lines.extend((call.lineno, call.end_lineno))
-        if not any(
-            _WAIVER_COMMENT.match(self.comments.get(line, "")) for line in lines
+        waivers = [
+            (line, self.comments[line])
+            for line in lines
+            if _WAIVER_COMMENT.search(self.comments.get(line, ""))
+        ]
+        parsed = [(line, _WAIVER_PARSED.search(text)) for line, text in waivers]
+        if any(
+            m and m.group(1) == RULE_IDS.get(rule) and m.group(1) in WAIVABLE
+            for _, m in parsed
         ):
-            self.hits.add((node.lineno, node.col_offset, rule))
+            return
+        for line, match in parsed:
+            if match:
+                self.hits.add((line, 0, "waiver-id"))
+        self.hits.add((node.lineno, node.col_offset, rule))
 
     def _flag(self, node, *, setting):
         if self.is_test:
@@ -178,7 +222,10 @@ class _Guard(ast.NodeVisitor):
 
     def _flag_call(self, node, func):
         if func in _FLAG_SETTERS:
-            self._flag(node, setting=True)
+            if self.is_test or self.flag_owner:
+                self._flag(node, setting=True)
+            else:
+                self._report(node, "enable-x64", node)
             return
         if func in _FLAG_KEYWORDS:
             keyword, flag_key, setting = _FLAG_KEYWORDS[func]
@@ -361,6 +408,14 @@ def scan_file(path):
     }
     guard = _Guard(tree, comments, scope, parts)
     guard.visit(tree)
+    for line, text in comments.items():
+        if not _WAIVER_COMMENT.search(text):
+            continue
+        match = _WAIVER_PARSED.search(text)
+        if match is None:
+            guard.hits.add((line, 0, "waiver-grammar"))
+        elif match.group(1) not in WAIVABLE:
+            guard.hits.add((line, 0, "waiver-id"))
     lines = source.splitlines()
     return [
         (line, rule, lines[line - 1].strip()) for line, _, rule in sorted(guard.hits)
@@ -402,7 +457,7 @@ def _format_hits(hits):
         f"{path}:{line}: {rule}: {_MESSAGES.get(rule, 'Unable to scan file.')} {source}"
         for path, line, rule, source in hits
     ]
-    lines.append(f"Append '# {WAIVER} <reason>' to waive a deliberate exception.")
+    lines.append(f"Waive a deliberate exception with '{WAIVER_FORM}' (PREC-3 only).")
     return "\n".join(lines)
 
 

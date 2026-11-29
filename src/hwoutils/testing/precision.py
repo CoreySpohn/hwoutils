@@ -34,7 +34,7 @@ def _configure_lane(config: pytest.Config, option: str | None) -> None:
     if find_spec("jax") is not None:
         from hwoutils.precision import enable_x64
 
-        enable_x64(lane == "float64", use_env=False)  # precision-ok: pytest lane setup
+        enable_x64(lane == "float64", use_env=False)
     elif lane == "float64":
         raise pytest.UsageError("The float64 lane requires JAX. Install hwoutils[jax].")
     config.stash[_LANE] = lane
