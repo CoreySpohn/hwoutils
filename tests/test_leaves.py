@@ -431,6 +431,28 @@ def test_host_table_identity():
         HostTable([1j])
 
 
+def test_host_table_compares_only_with_tables():
+    """Exact basis. Fails if a table equals a scalar or an array of its values,
+    or compares an array element by element."""
+    table = HostTable([1.0, 2.0])
+    assert (table == np.array([1.0, 2.0])) is False
+    assert (table != np.array([1.0, 2.0])) is True
+    assert (HostTable(2.0) == 2.0) is False
+    assert (HostGrid([1.0, 2.0]) == table) is False
+    assert (table != HostTable([1.0, 2.0])) is False
+
+
+def test_host_table_refuses_lossy_narrowing():
+    """Exact basis, as ``as_float_leaf``. Fails if a finite value narrows to
+    infinity or a nonzero value to zero without an error."""
+    with pytest.raises(ValueError, match="do not fit float32"):
+        HostTable([1e39], dtype=np.float32)
+    with pytest.raises(ValueError, match="underflow"):
+        HostTable([1e-50], dtype=np.float32)
+    kept = HostTable([np.inf, np.nan, 1.0], dtype=np.float32)
+    assert kept.dtype == np.float32 and np.isinf(kept[0])
+
+
 def test_host_table_nan_payloads_share_a_digest():
     """Exact digest basis. Two NaN bit patterns are one stored value.
 

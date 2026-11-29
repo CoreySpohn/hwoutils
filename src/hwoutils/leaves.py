@@ -695,7 +695,9 @@ class HostTable:
         Raises:
             TypeError: If ``values`` is traced or complex, or ``dtype`` is
                 not float32 or float64.
-            ValueError: If the values do not suit the class.
+            ValueError: If the values do not suit the class, or a finite
+                value overflows or a nonzero value underflows to zero in
+                ``dtype``.
         """
         if isinstance(values, HostTable):
             source = values._values
@@ -723,7 +725,10 @@ class HostTable:
         if isinstance(values, HostTable) and source.dtype == target:
             array = source
         else:
-            array = np.array(source, dtype=target)
+            with np.errstate(over="ignore", under="ignore"):
+                array = np.array(source, dtype=target)
+            if source.dtype != target:
+                _refuse_lossy_narrowing(source, array, target)
             array += target.type(0.0)
             array[np.isnan(array)] = np.nan
             array.setflags(write=False)
@@ -878,14 +883,25 @@ class HostTable:
             other: The object compared.
 
         Returns:
-            Whether both are tables of one class with equal digests, or
-            ``NotImplemented`` for another type.
+            Whether both are tables of one class with equal digests; False
+            for any other object, a scalar or an array included.
         """
         if self is other:
             return True
         if type(other) is not type(self):
-            return NotImplemented
+            return False
         return self._sha == other._sha
+
+    def __ne__(self, other) -> bool:
+        """Negate ``__eq__``, so no comparison falls back to the values.
+
+        Args:
+            other: The object compared.
+
+        Returns:
+            Whether the two differ.
+        """
+        return not self == other
 
     def __hash__(self) -> int:
         """Hash the full SHA-256.
