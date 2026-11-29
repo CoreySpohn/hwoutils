@@ -399,6 +399,8 @@ def test_plugin_records_and_never_raises(pytester, monkeypatch):
     test fails. Fails if the check raises during construction.
     """
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    # Under xdist the worker name would suffix the report file the nested run writes.
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     pytester.makeconftest('pytest_plugins = ["hwoutils.leaves_contract"]')
     pytester.makeini("[pytest]\nleaf_contract_packages = test_plugin_cases\n")
     pytester.makepyfile(test_plugin_cases=_PLUGIN_TESTS)
