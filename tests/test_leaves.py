@@ -21,6 +21,7 @@ from hwoutils import PrecisionError, like, precision_of
 from hwoutils.jax_config import dtype_tag, float_dtype
 from hwoutils.leaves import (
     HostGrid,
+    HostTable,
     as_bulk_leaf,
     as_complex_leaf,
     as_float_leaf,
@@ -356,6 +357,107 @@ def test_host_grid_identity():
     assert np.asarray(a, dtype=np.float32).dtype == np.float32
     with pytest.raises(TypeError, match="concrete"):
         jax.jit(lambda x: HostGrid(x).digest)(jnp.ones(2))
+
+
+def test_host_table_refuses_a_tracer():
+    """Exact type basis. Fails if a traced value is kept as a host table."""
+    with pytest.raises(TypeError, match="concrete"):
+        jax.jit(lambda x: HostTable(x).digest)(jnp.ones((2, 2)))
+    with pytest.raises(TypeError, match="concrete"):
+        jax.jit(lambda x: HostTable([x, 1.0]).digest)(jnp.float32(1))
+
+
+def test_host_table_identity():
+    """Exact digest basis: SHA-256 of dtype, shape and bytes.
+
+    Equal values compare and hash equal; one ULP, another shape or another
+    dtype does not. Fails if equality compares arrays loosely or ignores the
+    shape or the dtype.
+    """
+    values = np.array([[400.0, 450.1], [520.3, np.inf]])
+    a, b = HostTable(values), HostTable(values.tolist())
+    assert a == b and hash(a) == hash(b) and a.digest == b.digest
+    moved = values.copy()
+    moved[0, 1] = np.nextafter(moved[0, 1], np.inf)
+    assert HostTable(moved) != a
+    assert HostTable(values.reshape(4)) != a
+    assert HostTable(values, dtype=np.float32) != HostTable(values)
+    assert HostTable(np.float32([1.0])).dtype == np.float32
+    assert HostTable([1, 2]).dtype == np.float64
+    assert HostTable([-0.0]) == HostTable([0.0])
+    scalar = HostTable(2.5)
+    assert scalar.shape == () and scalar.ndim == 0 and float(scalar) == 2.5
+    assert isinstance(a[0], np.ndarray) and a.size == 4 and len(a) == 2
+    with pytest.raises(ValueError, match="read-only"):
+        a.values[0, 0] = 1.0
+    with pytest.raises(TypeError, match="real"):
+        HostTable([1j])
+
+
+def test_host_table_nan_payloads_share_a_digest():
+    """Exact digest basis. Two NaN bit patterns are one stored value.
+
+    Fails if a NaN payload reaches the bytes that are hashed, which would give
+    one declaration two identities.
+    """
+    quiet = np.array([np.nan, 1.0])
+    payload = np.array([0x7FF8000000000001, 0x3FF0000000000000], dtype=np.uint64)
+    other = payload.view(np.float64)
+    assert quiet.tobytes() != other.tobytes()
+    assert HostTable(other) == HostTable(quiet)
+    assert HostTable(other).digest == HostTable(quiet).digest
+
+
+class _Declared(eqx.Module):
+    """An owned Module with a host declaration beside a working leaf."""
+
+    __module__ = "hwoutils._standin"
+    table: HostTable = eqx.field(static=True, converter=HostTable)
+    scale: jax.Array = eqx.field(converter=as_float_leaf)
+
+
+def test_static_host_table_is_no_leaf_and_compiles_once(precision):
+    """Exact count basis: two equal tables are one static key.
+
+    Built under the leaves contract plugin, which refuses a violation at
+    construction. Fails if the table is a leaf, if ``check_tree`` flags it, or
+    if ``eqx.filter_jit`` retraces for a second Module whose table is equal
+    but not identical.
+    """
+    traces = []
+
+    @eqx.filter_jit
+    def scaled(module):
+        traces.append(None)
+        return module.scale * 2
+
+    first = _Declared(np.array([[1.0, np.nan], [3.0, 4.0]]), 1.0)
+    second = _Declared([[1.0, np.nan], [3.0, 4.0]], 2.0)
+    assert check_tree(first) == ()
+    leaves = jax.tree.leaves(first)
+    assert len(leaves) == 1 and leaves[0] is first.scale
+    assert canonical(first).table is first.table
+    assert scaled(first).dtype == precision
+    scaled(second)
+    assert len(traces) == 1
+
+
+def test_host_grid_and_table_digests_are_pinned():
+    """Exact digest basis, pinned from the release before ``HostTable``.
+
+    A ``HostGrid`` digest is the SHA-256 of its float64 bytes alone, so grids
+    stored in caches and provenance stamps keep their identities. Fails if the
+    grid digest takes the dtype or shape, or the table digest drops them.
+    """
+    grid = HostGrid([400.0, 450.1, 520.3, 700.0])
+    assert grid.digest == "4d3c142a0e45d724"
+    assert isinstance(grid, HostTable)
+    assert HostTable(grid) != grid
+    assert HostTable(grid).digest != grid.digest
+    with pytest.raises(ValueError, match="finite 1D"):
+        HostGrid([[1.0]])
+    with pytest.raises(ValueError, match="finite 1D"):
+        HostGrid([np.nan])
 
 
 _PLUGIN_TESTS = """

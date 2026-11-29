@@ -125,6 +125,17 @@ grid = HostGrid([400.0, 500.0, 700.0])
 print(grid, grid.array().dtype)
 ```
 
+A host declaration that only host code reads (admission checks, digests, layout, plots), of any shape, is a
+`HostTable`: float64 by default, a float32 input kept as float32, NaN and infinity allowed, compared by the
+SHA-256 of its dtype, shape and bytes. A tracer is refused. `HostGrid` is its finite 1D float64 case.
+
+```python
+from hwoutils.leaves import HostTable
+
+limits = HostTable([[400.0, 700.0], [500.0, float("nan")]])
+print(limits, limits[0], float(HostTable(0.5)))
+```
+
 ## The pytest plugin
 
 A library suite refuses every violation of the rule that its tests construct. Load the plugin from the
