@@ -367,6 +367,26 @@ def test_host_table_refuses_a_tracer():
         jax.jit(lambda x: HostTable([x, 1.0]).digest)(jnp.float32(1))
 
 
+class _Rolls(np.ndarray):
+    """An ndarray subclass registered as a pytree whose flatten builds a grid."""
+
+
+jax.tree_util.register_pytree_node(
+    _Rolls,
+    lambda rolls: ((), HostGrid(rolls)),
+    lambda grid, _: np.asarray(grid).view(_Rolls),
+)
+
+
+def test_host_table_does_not_walk_a_registered_array():
+    """Exact basis. Fails if a host table walks an array as a pytree: the
+    subclass's flatten builds a ``HostGrid`` of itself, so a walk recurses."""
+    rolls = np.array([1.0, 2.0, 3.0]).view(_Rolls)
+    assert HostGrid(rolls) == HostGrid([1.0, 2.0, 3.0])
+    assert HostTable(rolls).shape == (3,)
+    assert jax.tree.leaves(rolls) == []
+
+
 def test_host_table_identity():
     """Exact digest basis: SHA-256 of dtype, shape and bytes.
 

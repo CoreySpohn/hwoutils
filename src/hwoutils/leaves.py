@@ -644,6 +644,20 @@ def canonical(
     return jax.tree.map_with_path(convert, tree, is_leaf=stop)
 
 
+def _holds_tracer(values) -> bool:
+    """Whether a value, or an element of a nested list or tuple, is traced.
+
+    Only Python sequences are entered: an array (an ndarray subclass with a
+    pytree registration included) is concrete by type, and walking it as a
+    pytree could build host tables again.
+    """
+    if is_traced(values):
+        return True
+    if isinstance(values, (list, tuple)):
+        return any(_holds_tracer(item) for item in values)
+    return False
+
+
 class HostTable:
     """An immutable host array of any shape, hashed and compared by its digest.
 
@@ -682,9 +696,7 @@ class HostTable:
         if isinstance(values, HostTable):
             source = values._values
         else:
-            if is_traced(values) or any(
-                is_traced(leaf) for leaf in jax.tree.leaves(values)
-            ):
+            if _holds_tracer(values):
                 raise TypeError(
                     f"a {type(self).__name__} must be concrete; build it on the "
                     "host, outside any traced function"
