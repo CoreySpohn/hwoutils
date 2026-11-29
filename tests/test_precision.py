@@ -109,14 +109,31 @@ def test_host_build_refuses_tracer():
         jax.jit(lambda: hwoutils.host_build(lambda: jnp.ones(2), dtype="float32"))()
 
 
-def test_host_build_needs_one_target():
-    """Fails if the target precision is missing, doubled or unsupported."""
-    with pytest.raises(TypeError, match="exactly one"):
-        hwoutils.host_build(_wide_build, np.ones(2))
-    with pytest.raises(TypeError, match="exactly one"):
+def test_host_build_target_rules():
+    """Fails if two targets, a NumPy-only ref or an odd dtype are accepted."""
+    with pytest.raises(TypeError, match="at most one"):
         hwoutils.host_build(_wide_build, np.ones(2), dtype="float32", ref=jnp.ones(1))
+    with pytest.raises(hwoutils.PrecisionError, match="no strong JAX"):
+        hwoutils.host_build(_wide_build, np.ones(2), ref=np.ones(1))
     with pytest.raises(hwoutils.PrecisionError, match="float32 or float64"):
         hwoutils.host_build(_wide_build, np.ones(2), dtype="float16")
+
+
+def test_host_build_without_target_returns_the_product_as_built():
+    """Fails if the no-cast form widens, narrows or converts a mixed product."""
+
+    def build():
+        return {
+            "f32": np.ones(2, np.float32),
+            "c64": np.ones(2, np.complex64),
+            "f64": np.ones(2, np.float64),
+            "jax32": jnp.ones(2, np.float32),
+        }
+
+    out = hwoutils.host_build(build)
+    assert out["f32"].dtype == np.float32 and out["c64"].dtype == np.complex64
+    assert out["f64"].dtype == np.float64 and isinstance(out["f64"], np.ndarray)
+    assert out["jax32"].dtype == np.float32
 
 
 def test_host_build_casts_floating_leaves_only():
@@ -157,3 +174,9 @@ def test_host_build_refuses_overflow():
         hwoutils.host_build(lambda: np.array([1e300]), dtype="float32")
     with pytest.raises(ValueError, match="float32"):
         hwoutils.host_build(lambda: jnp.asarray([1e300]), dtype="float32")
+
+
+def test_host_build_refuses_underflow():
+    """Fails if narrowing silently flushes a nonzero value to zero."""
+    with pytest.raises(ValueError, match="underflow"):
+        hwoutils.host_build(lambda: np.array([1e-300]), dtype="float32")

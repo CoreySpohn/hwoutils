@@ -155,24 +155,9 @@ def _source_dtype(x) -> np.dtype:
     return np.asarray(x).dtype
 
 
-def _cast_inexact(x, source, target):
-    """Cast to a strong real or complex dtype and check concrete narrowing."""
-    if source == np.dtype(object):
-        try:
-            x = np.asarray(x, dtype=np.complex128 if target.kind == "c" else np.float64)
-        except (OverflowError, TypeError, ValueError) as err:
-            raise ValueError(
-                f"{reprlib.repr(x)} does not fit a {target.name} leaf: {err}"
-            ) from err
-        source = x.dtype
-    with np.errstate(over="ignore", under="ignore"):
-        out = _as_inexact_array(x, target)
-    if source == target or is_traced(out) or not jnp.issubdtype(source, jnp.inexact):
-        return out
-    real = jnp.finfo(target)
-    if jnp.finfo(source).bits <= real.bits:
-        return out
-    host, got = np.asarray(x), np.asarray(out)
+def _refuse_lossy_narrowing(host, got, target) -> None:
+    """Raise if narrowing ``host`` to ``got`` overflowed or underflowed a value."""
+    real = np.finfo(target)
     # Check real and imaginary parts separately: a surviving real part can
     # hide an imaginary part that underflowed, and conversely.
     components = [(host.real, got.real)]
@@ -192,6 +177,26 @@ def _cast_inexact(x, source, target):
                 f"smallest positive value is {float(real.smallest_subnormal):.3e}; "
                 "choose a wider precision or rescale the quantity"
             )
+
+
+def _cast_inexact(x, source, target):
+    """Cast to a strong real or complex dtype and check concrete narrowing."""
+    if source == np.dtype(object):
+        try:
+            x = np.asarray(x, dtype=np.complex128 if target.kind == "c" else np.float64)
+        except (OverflowError, TypeError, ValueError) as err:
+            raise ValueError(
+                f"{reprlib.repr(x)} does not fit a {target.name} leaf: {err}"
+            ) from err
+        source = x.dtype
+    with np.errstate(over="ignore", under="ignore"):
+        out = _as_inexact_array(x, target)
+    if source == target or is_traced(out) or not jnp.issubdtype(source, jnp.inexact):
+        return out
+    real = jnp.finfo(target)
+    if jnp.finfo(source).bits <= real.bits:
+        return out
+    _refuse_lossy_narrowing(np.asarray(x), np.asarray(out), target)
     return out
 
 
