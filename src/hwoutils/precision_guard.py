@@ -48,6 +48,14 @@ _TOLERANCES = {"atol", "rtol", "tol"}
 _DTYPES = {"float", "complex", "builtins.float", "builtins.complex"}
 _DTYPES |= {"jax.numpy.float64", "jax.numpy.complex128"}
 _DTYPES |= {"numpy.float64", "numpy.complex128"}
+_DTYPES |= {"jax.numpy.double", "jax.numpy.cdouble", "numpy.double"}
+_WIDE_NAMES = {"float64", "complex128", "double"}
+_JAX_WIDE = {n for n in _DTYPES if n.startswith("jax.numpy.")}
+# Both the enabling and the disabling forms are setters.
+_SETTER_ATTRS = {"enable_x64", "disable_x64"}
+_FLAG_KEYS = ("jax_enable_x64", "jax_default_dtype_bits")
+_ENV_KEYS = ("JAX_ENABLE_X64", "JAX_DEFAULT_DTYPE_BITS")
+_REFERENCE_ONLY = {"jax.config.update", "jax.config.read"}
 _BLOCKS = (
     ast.If,
     ast.For,
@@ -72,16 +80,16 @@ _FLAG_SETTERS = {
     "hwoutils.jax_config.enable_x64",
 }
 _FLAG_KEYWORDS = {
-    "jax.config.update": ("name", "jax_enable_x64", True),
-    "jax.config.read": ("name", "jax_enable_x64", False),
-    "monkeypatch.setenv": ("name", "JAX_ENABLE_X64", True),
-    "monkeypatch.delenv": ("name", "JAX_ENABLE_X64", True),
-    "os.getenv": ("key", "JAX_ENABLE_X64", False),
-    "os.putenv": ("name", "JAX_ENABLE_X64", True),
-    "os.unsetenv": ("name", "JAX_ENABLE_X64", True),
-    "os.environ.get": ("key", "JAX_ENABLE_X64", False),
-    "os.environ.setdefault": ("key", "JAX_ENABLE_X64", True),
-    "os.environ.pop": ("key", "JAX_ENABLE_X64", True),
+    "jax.config.update": ("name", _FLAG_KEYS, True),
+    "jax.config.read": ("name", _FLAG_KEYS, False),
+    "monkeypatch.setenv": ("name", _ENV_KEYS, True),
+    "monkeypatch.delenv": ("name", _ENV_KEYS, True),
+    "os.getenv": ("key", _ENV_KEYS, False),
+    "os.putenv": ("name", _ENV_KEYS, True),
+    "os.unsetenv": ("name", _ENV_KEYS, True),
+    "os.environ.get": ("key", _ENV_KEYS, False),
+    "os.environ.setdefault": ("key", _ENV_KEYS, True),
+    "os.environ.pop": ("key", _ENV_KEYS, True),
 }
 _CLOSE = {
     "jax.numpy.allclose": ("rtol", "atol"),
@@ -103,6 +111,7 @@ _MESSAGES = {
         "hwoutils.host_build."
     ),
     "waiver-grammar": f"A waiver must read '{WAIVER_FORM}' with a nonempty condition.",
+    "waiver-unused": "No finding on this line needs the waiver: delete it.",
     "waiver-id": (
         "A waiver must name its own rule id, and only "
         f"{', '.join(sorted(WAIVABLE))} accept waivers: fix the code instead."
@@ -168,6 +177,9 @@ class _Guard(ast.NodeVisitor):
         self.conftest = self.is_test and parts[-1] == "conftest.py"
         self.flag_owner = scope == "src" and parts in _SCOPE_OWNERS
         self.deferred = 0
+        self.call_funcs = set()
+        self.used = set()
+        self.considered = set()
         self.hits = set()
         self.numpy_names = set()
         self.small_constants = set()
@@ -203,10 +215,14 @@ class _Guard(ast.NodeVisitor):
             if _WAIVER_COMMENT.search(self.comments.get(line, ""))
         ]
         parsed = [(line, _WAIVER_PARSED.search(text)) for line, text in waivers]
-        if any(
-            m and m.group(1) == RULE_IDS.get(rule) and m.group(1) in WAIVABLE
-            for _, m in parsed
-        ):
+        self.considered.update(line for line, _ in waivers)
+        accepted = [
+            line
+            for line, m in parsed
+            if m and m.group(1) == RULE_IDS.get(rule) and m.group(1) in WAIVABLE
+        ]
+        if accepted:
+            self.used.update(accepted)
             return
         for line, match in parsed:
             if match:
@@ -220,12 +236,24 @@ class _Guard(ast.NodeVisitor):
         elif not self.flag_owner:
             self._report(node, "x64-flag", node)
 
+    def _setter(self, node, call=None):
+        if self.is_test or self.flag_owner:
+            self._flag(node, setting=True)
+        else:
+            self._report(node, "enable-x64", call)
+
     def _flag_call(self, node, func):
+        self.call_funcs.add(id(node.func))
         if func in _FLAG_SETTERS:
-            if self.is_test or self.flag_owner:
-                self._flag(node, setting=True)
-            else:
-                self._report(node, "enable-x64", node)
+            self._setter(node, node)
+            return
+        if func in {"getattr", "__import__", "importlib.import_module"} and any(
+            isinstance(arg, ast.Constant)
+            and isinstance(arg.value, str)
+            and any(name in arg.value for name in _SETTER_ATTRS)
+            for arg in node.args
+        ):
+            self._setter(node, node)
             return
         if func in _FLAG_KEYWORDS:
             keyword, flag_key, setting = _FLAG_KEYWORDS[func]
@@ -236,12 +264,12 @@ class _Guard(ast.NodeVisitor):
                     (arg.value for arg in node.keywords if arg.arg == keyword), None
                 )
             )
-            if _literal(key, flag_key):
+            if any(_literal(key, name) for name in flag_key):
                 self._flag(node, setting=setting)
         if func == "os.environ.update":
-            if any(key.arg == "JAX_ENABLE_X64" for key in node.keywords) or any(
+            if any(key.arg in _ENV_KEYS for key in node.keywords) or any(
                 isinstance(arg, ast.Dict)
-                and any(_literal(key, "JAX_ENABLE_X64") for key in arg.keys)
+                and any(_literal(key, name) for key in arg.keys for name in _ENV_KEYS)
                 for arg in node.args
             ):
                 self._flag(node, setting=True)
@@ -269,6 +297,20 @@ class _Guard(ast.NodeVisitor):
             )
         return False
 
+    def _dtype_leaves(self, node):
+        if isinstance(node, ast.IfExp):
+            return self._dtype_leaves(node.body) + self._dtype_leaves(node.orelse)
+        if isinstance(node, ast.BoolOp):
+            return [leaf for v in node.values for leaf in self._dtype_leaves(v)]
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return [leaf for v in node.elts for leaf in self._dtype_leaves(v)]
+        return [node]
+
+    def _wide(self, node):
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, str) and node.value in _WIDE_NAMES
+        return self._qualified(node) in _DTYPES
+
     def _jax_dtype_call(self, node, func):
         if func.startswith("jax.numpy."):
             return True
@@ -281,6 +323,14 @@ class _Guard(ast.NodeVisitor):
         return not self._numpy_value(node.func.value)
 
     def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        if (
+            not self.is_test
+            and node.value is not None
+            and isinstance(node.value, (ast.Name, ast.Attribute))
+            and self._qualified(node.value) in _JAX_WIDE
+        ):
+            # An alias such as W = jnp.float64 hides every later use.
+            self._report(node.value, "jnp-dtype", node)
         host_value = self._numpy_value(node.value)
         self.generic_visit(node)
         if host_value:
@@ -294,6 +344,8 @@ class _Guard(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, (ast.Store, ast.Del)):
             self.numpy_names.discard(node.id)
+        elif self._qualified(node) in _FLAG_SETTERS:
+            self._setter(node)
 
     def generic_visit(self, node: ast.AST) -> None:
         if not isinstance(node, _BLOCKS):
@@ -324,8 +376,11 @@ class _Guard(ast.NodeVisitor):
                     key.value for key in node.keywords if key.arg == "dtype"
                 ]
                 for arg in dtype_args:
-                    if self._qualified(arg) in _DTYPES:
-                        self._report(arg, "jnp-dtype", node)
+                    for leaf in self._dtype_leaves(arg):
+                        if self._wide(leaf):
+                            self._report(leaf, "jnp-dtype", node)
+            if func in _JAX_WIDE:
+                self._report(node, "jnp-dtype", node)
             for key in node.keywords:
                 if key.arg in _TOLERANCES:
                     self._tolerance(key.value, node)
@@ -343,15 +398,26 @@ class _Guard(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        if self._qualified(node) in _FLAG_ATTRS:
+        name = self._qualified(node)
+        if name in _FLAG_ATTRS:
             self._flag(node, setting=not isinstance(node.ctx, ast.Load))
+        elif isinstance(node.ctx, ast.Load):
+            # A reference is as good as a call: f = jax.enable_x64, partial(...).
+            if name in _FLAG_SETTERS or (
+                node.attr in _SETTER_ATTRS and name.startswith(".")
+            ):
+                self._setter(node)
+            elif name in _REFERENCE_ONLY and id(node) not in self.call_funcs:
+                self._flag(node, setting=True)
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         name = self._qualified(node.value)
-        if name == "os.environ" and _literal(node.slice, "JAX_ENABLE_X64"):
+        if name == "os.environ" and any(_literal(node.slice, k) for k in _ENV_KEYS):
             self._flag(node, setting=not isinstance(node.ctx, ast.Load))
-        elif name == "jax.config.values" and _literal(node.slice, "jax_enable_x64"):
+        elif name == "jax.config.values" and any(
+            _literal(node.slice, k) for k in _FLAG_KEYS
+        ):
             self._flag(node, setting=False)
         self.generic_visit(node)
 
@@ -416,6 +482,8 @@ def scan_file(path):
             guard.hits.add((line, 0, "waiver-grammar"))
         elif match.group(1) not in WAIVABLE:
             guard.hits.add((line, 0, "waiver-id"))
+        elif line not in guard.considered:
+            guard.hits.add((line, 0, "waiver-unused"))
     lines = source.splitlines()
     return [
         (line, rule, lines[line - 1].strip()) for line, _, rule in sorted(guard.hits)

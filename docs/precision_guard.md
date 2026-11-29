@@ -13,8 +13,8 @@ Each rule enforces one numbered rule of the stack contract:
 
 | Rule | Id | Refuses |
 | --- | --- | --- |
-| `x64-flag` | PREC-1 | Reading or setting the x64 flag outside `hwoutils.precision` |
-| `jnp-dtype` | PREC-3 | `float`, `complex`, `float64` or `complex128` as a `jnp` dtype |
+| `x64-flag` | PREC-1 | Reading or setting the x64 flag (`jax_enable_x64`, `jax_default_dtype_bits`, `JAX_ENABLE_X64`) outside `hwoutils.precision` |
+| `jnp-dtype` | PREC-3 | `float`, `complex`, `float64`, `complex128`, `double` (as a name or the string `"float64"`, `"complex128"`, `"double"`) as a `jnp` dtype, a `jnp.float64(...)` style constructor call, or an alias such as `W = jnp.float64` |
 | `small-tolerance` | PREC-12 | An untagged float literal of 1e-5 or below used as a tolerance |
 | `default-close` | PREC-13 | `allclose` or `isclose` with a default tolerance |
 | `enable-x64` | PREC-14 | Any `enable_x64` scope or call in library `src/` |
@@ -22,8 +22,8 @@ Each rule enforces one numbered rule of the stack contract:
 
 ## Waivers
 
-A waiver is a comment on the finding's line (or on a line of the call that holds
-it):
+A waiver is a comment on the finding's line or on the first or last line of the
+call that holds it:
 
 ```text
 # precision-ok: PREC-<n> <condition>
@@ -33,7 +33,8 @@ The id must be the id of the rule that fired, and the condition, which says why
 the line meets the exception, must not be empty. Anything else waives nothing
 and is itself reported: `waiver-grammar` for a bare reason, an empty condition
 or a missing id, `waiver-id` for an id that is not the finding's rule or is not
-on the allow-list.
+on the allow-list. A well-formed waiver on a line where nothing needs it is reported
+as `waiver-unused`, so dead waivers do not accumulate.
 
 Only PREC-3 accepts waivers: a wide dtype that is the declared target of an
 explicit width conversion, or a host-side value that never enters a traced path.
@@ -44,12 +45,23 @@ with the pytest plugin for PREC-1 and PREC-17.
 
 ## The enable_x64 rule
 
-`jax.enable_x64`, `jax.experimental.enable_x64`, `hwoutils.enable_x64` and their
-`False` forms are refused in library `src/` with no waiver. A one-time float64
+`jax.enable_x64`, `jax.experimental.enable_x64`, `jax.experimental.disable_x64`,
+`hwoutils.enable_x64` and their `False` forms (`jax.enable_x64(False)`) are refused
+in library `src/` with no waiver. Any reference counts, not only a call:
+`f = jax.enable_x64`, `functools.partial(jax.enable_x64)`,
+`getattr(jax, "enable_x64")` and `importlib.import_module("jax").enable_x64()` are
+all findings. A one-time float64
 precomputation goes through `hwoutils.host_build`, which refuses tracers and
 casts its product to the consumer's dtype. The modules that implement precision,
 `hwoutils.precision` (including `host_build`) and the lane plugin
 `hwoutils.testing.precision`, are exempt by module, not by waiver.
+
+## What it cannot see
+
+The scan is static. A flag key held in a variable (`key = "jax_enable_x64"` then
+`jax.config.update(key, True)`), a call through a local alias of a setter (`f = ...`
+is reported at the assignment, not at `f()`), and `cfg = jax.config` aliases are not
+caught. Review covers these.
 
 ## Running it
 

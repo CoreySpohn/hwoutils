@@ -46,6 +46,64 @@ d = jax.enable_x64(False)
             ["enable-x64"] * 4,
         ),
         (
+            "src/example.py",
+            """
+import functools
+import importlib
+import jax
+a = getattr(jax, "enable_x64")()
+f = jax.enable_x64
+with f():
+    pass
+p = functools.partial(jax.enable_x64)
+fn = jax.config.update
+fn("jax_enable_x64", True)
+b = importlib.import_module("jax").enable_x64()
+jax.config.update("jax_default_dtype_bits", "64")
+with jax.experimental.disable_x64():
+    pass
+key = "jax_enable_x64"
+jax.config.update(key, True)
+""",
+            ["enable-x64"] * 3 + ["x64-flag", "enable-x64", "x64-flag", "enable-x64"],
+        ),
+        (
+            "src/example.py",
+            """
+import jax
+with jax.enable_x64():  # precision-ok: PREC-3 x
+    pass
+""",
+            ["waiver-id", "enable-x64"],
+        ),
+        (
+            "src/example.py",
+            """
+import jax.numpy as jnp
+a = jnp.ones(1, dtype="float64")
+b = jnp.dtype("float64")
+c = jnp.ones(1).astype("complex128")
+d = jnp.ones(1, jnp.double)
+e = jnp.float64(1.0)
+f = jnp.complex128(1.0)
+W = jnp.float64
+g = jnp.ones(1, dtype=W)
+h = jnp.ones(1, dtype=jnp.float64 if a else jnp.float32)
+ok = jnp.ones(1, dtype="float32")
+note = "float64"
+""",
+            ["jnp-dtype"] * 8,
+        ),
+        (
+            "src/example.py",
+            """
+import jax.numpy as jnp
+a = jnp.ones(1)  # precision-ok: PREC-3 nothing to waive here
+b = jnp.ones(1, dtype=jnp.float64)  # precision-ok: PREC-3 host table, never traced
+""",
+            ["waiver-unused"],
+        ),
+        (
             "src/hwoutils/testing/precision.py",
             """
 import jax
@@ -221,6 +279,7 @@ def test_cli_modes_and_inline_waiver(tmp_path):
     assert f"{file}:3: jnp-dtype" in output
     assert f"{file}:4: jnp-dtype" in output
     assert f"{file}:2:" not in output
+    assert f"{file}:5:" not in output
     assert "# precision-ok: PREC-<n> <condition>" in output
     enforced = subprocess.run(
         [hook, "--enforce", str(file)], capture_output=True, text=True
