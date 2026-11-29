@@ -72,4 +72,6 @@ For model paths and the block contract, see the
 repository text guard and pytest plugin, see the
 [internal reference guard guide](docs/internal_refs.md).
 
+Upgrading from hwoutils 3.x: see the [migration guide](docs/migration.md).
+
 Full documentation is available at [hwoutils.readthedocs.io](https://hwoutils.readthedocs.io).
