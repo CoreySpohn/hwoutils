@@ -679,10 +679,15 @@ class HostTable:
     bytes, never the array.
 
     Construct it on the host from any concrete real array-like; a tracer is
-    refused. Indexing returns NumPy values.
+    refused. Indexing returns NumPy values. It takes part in no NumPy
+    arithmetic or ufunc: read ``np.asarray(table)`` or ``table.values`` for
+    those.
     """
 
     __slots__ = ("_sha", "_values")
+    # NumPy defers every operator to the table, so an array or NumPy scalar on
+    # the left of ``==`` reaches ``__eq__`` instead of comparing the values.
+    __array_ufunc__ = None
 
     def __init__(self, values: Any, dtype: Any = None):
         """Copy concrete values into a read-only float32 or float64 array.
