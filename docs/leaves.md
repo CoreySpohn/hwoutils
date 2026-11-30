@@ -125,16 +125,29 @@ grid = HostGrid([400.0, 500.0, 700.0])
 print(grid, grid.array().dtype)
 ```
 
+A host declaration that only host code reads (admission checks, digests, layout, plots), of any shape, is a
+`HostTable`: float64 by default, a float32 input kept as float32, NaN and infinity allowed, compared by the
+SHA-256 of its dtype, shape and bytes. A tracer is refused. `HostGrid` is its finite 1D float64 case.
+
+```python
+from hwoutils.leaves import HostTable
+
+limits = HostTable([[400.0, 700.0], [500.0, float("nan")]])
+print(limits, limits[0], float(HostTable(0.5)))
+```
+
 ## The pytest plugin
 
-A library suite can record every violation of the rule that its tests construct. Load the plugin from the
+A library suite refuses every violation of the rule that its tests construct. Load the plugin from the
 suite's `tests/conftest.py`:
 
 ```python notest
 pytest_plugins = ["hwoutils.leaves_contract"]
 ```
 
-The terminal summary lists each violating field once with the number of constructions, and
-`--leaf-report PATH` writes the records as JSON. The plugin records and never raises, because a raise during
-construction would be swallowed by a library `try` or matched by `pytest.raises`. Set the packages to check
-with the `leaf_contract_packages` ini option; the default is the project name.
+A Module of the library that carries a NumPy leaf, a Python number, a weak array, an unsupported floating
+dtype or mixed working precision raises `LeafContractError` from its construction. A library `try` or a
+`pytest.raises` can swallow that error, so the plugin also fails the test whose phase built the Module, even
+when the error was caught. The terminal summary lists each violating field once with the number of
+constructions, and `--leaf-report PATH` writes the records as JSON. Set the packages to check with the
+`leaf_contract_packages` ini option; the default is the project name.

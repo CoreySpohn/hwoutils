@@ -1,4 +1,4 @@
-"""Leaf converters, leaf checks and the static host grid for Equinox models.
+"""Leaf converters, leaf checks and the static host tables for Equinox models.
 
 Every numeric leaf of a model is a ``jax.Array``. Floating leaves share
 the model precision and have a strong type;
@@ -23,7 +23,10 @@ still found and refused.
 
 Data that a host build or a static layout depends on, such as a wavelength
 grid an operator is built on, is a :class:`HostGrid`: immutable float64 on
-the host, hashed and compared by a digest, stored on a static field.
+the host, hashed and compared by a digest, stored on a static field. A host
+declaration of any shape that only host code reads (admission, digests,
+layout, plotting) is a :class:`HostTable`, of which ``HostGrid`` is the 1D
+finite float64 case.
 """
 
 import contextlib
@@ -52,6 +55,7 @@ __all__ = [
     "FOREIGN_PACKAGES",
     "OWNED_PACKAGES",
     "HostGrid",
+    "HostTable",
     "LeafViolation",
     "as_bulk_leaf",
     "as_complex_leaf",
@@ -329,14 +333,18 @@ def _as_leaf(x, precision, *, bulk=False):
 def as_bulk_leaf(x: Any) -> jax.Array:
     """Store a real or complex bulk table, preserving a narrower input dtype.
 
-    Readers cast the stored table with ``like(table, owner)`` at use.
+    Readers cast the stored table with ``like(table, owner)`` at use. None
+    stays None, so an optional table can declare this converter and keep its
+    bulk waiver.
 
     Args:
-        x: The table to store.
+        x: The table to store, or None.
 
     Returns:
-        A strongly typed floating or complex JAX array.
+        A strongly typed floating or complex JAX array, or None.
     """
+    if x is None:
+        return None
     _refuse_key(x, "as_bulk_leaf")
     return _as_bulk_leaf(x, _source_dtype(x), float_dtype())
 
@@ -640,50 +648,108 @@ def canonical(
     return jax.tree.map_with_path(convert, tree, is_leaf=stop)
 
 
-class HostGrid:
-    """An immutable float64 host array, hashed and compared by its digest.
+def _holds_tracer(values) -> bool:
+    """Whether a value, or an element of a nested list or tuple, is traced.
 
-    For data that a host-built operator or a static layout depends on, such as
-    a native wavenumber grid: store it on a ``static=True`` field. It is never
-    a leaf, so no fit can free it and no digest of it can go stale. Equality
-    tests identity first and then the full SHA-256 of the float64 bytes, never
-    the array, so ``eqx.filter_jit`` pays a constant cost per dispatch for it.
-    ``-0.0`` is stored as ``0.0``.
+    Only Python sequences are entered: an array (an ndarray subclass with a
+    pytree registration included) is concrete by type, and walking it as a
+    pytree could build host tables again.
+    """
+    if is_traced(values):
+        return True
+    if isinstance(values, (list, tuple)):
+        return any(_holds_tracer(item) for item in values)
+    return False
 
-    Construct it on the host from any concrete array-like; a tracer is
-    refused. ``values`` is the read-only float64 array and ``digest`` the
-    first 16 hex digits of its SHA-256.
+
+class HostTable:
+    """An immutable host array of any shape, hashed and compared by its digest.
+
+    For host declarations that admission, digests, layout or plotting read but
+    no traced computation does, such as a delivered table of wavelengths, a
+    tolerance or a check image: store it on a ``static=True`` field. It is never
+    a leaf, so no fit can free it, ``canonical`` leaves it alone, and a Module
+    passed to ``eqx.filter_jit`` does not carry it as a traced input.
+
+    The values are float64 by default; a float32 input keeps float32 (a
+    delivered check image) unless ``dtype`` says otherwise. NaN and infinity
+    are allowed. ``-0.0`` is stored as ``0.0`` and every NaN as the quiet NaN
+    of the dtype, so equal values always have one digest. Equality tests
+    identity first and then the full SHA-256 of the dtype, the shape and the
+    bytes, never the array.
+
+    Construct it on the host from any concrete real array-like; a tracer is
+    refused. Indexing returns NumPy values.
     """
 
     __slots__ = ("_sha", "_values")
 
-    def __init__(self, values: Any):
-        """Copy concrete values into a read-only float64 array.
+    def __init__(self, values: Any, dtype: Any = None):
+        """Copy concrete values into a read-only float32 or float64 array.
 
         Args:
-            values: A concrete, finite 1D array-like.
+            values: A concrete real array-like of any shape, 0-D included.
+            dtype: Float32 or float64. When None, a float32 or float64 input
+                keeps its dtype and anything else becomes float64.
 
         Raises:
-            TypeError: If ``values`` is traced.
-            ValueError: If ``values`` is not a finite 1D array.
+            TypeError: If ``values`` is traced or complex, or ``dtype`` is
+                not float32 or float64.
+            ValueError: If the values do not suit the class, or a finite
+                value overflows or a nonzero value underflows to zero in
+                ``dtype``.
         """
-        if isinstance(values, HostGrid):
-            array = values._values
+        if isinstance(values, HostTable):
+            source = values._values
         else:
-            if is_traced(values):
+            if _holds_tracer(values):
                 raise TypeError(
                     f"a {type(self).__name__} must be concrete; build it on the "
                     "host, outside any traced function"
                 )
-            array = np.array(values, dtype=np.float64) + 0.0
-        if array.ndim != 1 or not np.all(np.isfinite(array)):
-            raise ValueError(f"a {type(self).__name__} must be a finite 1D array")
-        array.setflags(write=False)
+            source = np.asarray(values)
+        if np.issubdtype(source.dtype, np.complexfloating):
+            raise TypeError(f"a {type(self).__name__} holds real values")
+        if dtype is None:
+            target = (
+                source.dtype
+                if source.dtype in (np.float32, np.float64)
+                else np.dtype(np.float64)
+            )
+        else:
+            target = np.dtype(dtype)
+            if target not in (np.float32, np.float64):
+                raise TypeError(
+                    f"a {type(self).__name__} is float32 or float64, not {target}"
+                )
+        if isinstance(values, HostTable) and source.dtype == target:
+            array = source
+        else:
+            with np.errstate(over="ignore", under="ignore"):
+                array = np.array(source, dtype=target)
+            if source.dtype != target:
+                _refuse_lossy_narrowing(source, array, target)
+            array += target.type(0.0)
+            array[np.isnan(array)] = np.nan
+            array.setflags(write=False)
+        self._validate(array)
         object.__setattr__(self, "_values", array)
-        object.__setattr__(self, "_sha", hashlib.sha256(array.tobytes()).digest())
+        object.__setattr__(self, "_sha", self._hash(array))
+
+    def _validate(self, array: np.ndarray) -> None:
+        """Check the stored array; any shape and value is valid here."""
+
+    @staticmethod
+    def _hash(array: np.ndarray) -> bytes:
+        """SHA-256 of the dtype, the shape and the bytes."""
+        sha = hashlib.sha256()
+        sha.update(array.dtype.str.encode())
+        sha.update(repr(array.shape).encode())
+        sha.update(np.ascontiguousarray(array).tobytes())
+        return sha.digest()
 
     def __setattr__(self, name, value) -> None:
-        """Refuse assignment: the grid is immutable.
+        """Refuse assignment: the table is immutable.
 
         Args:
             name: Attribute name.
@@ -695,7 +761,7 @@ class HostGrid:
         raise AttributeError(f"{type(self).__name__} is immutable")
 
     def __delattr__(self, name) -> None:
-        """Refuse deletion: the grid is immutable.
+        """Refuse deletion: the table is immutable.
 
         Args:
             name: Attribute name.
@@ -711,12 +777,196 @@ class HostGrid:
         Returns:
             The class and its constructor arguments.
         """
-        return type(self), (self._values,)
+        return type(self), (self._values, self._values.dtype)
 
     @property
     def values(self) -> np.ndarray:
-        """The read-only float64 array."""
+        """The read-only array."""
         return self._values
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The shape of the array."""
+        return self._values.shape
+
+    @property
+    def dtype(self) -> np.dtype:
+        """The dtype of the array, float32 or float64."""
+        return self._values.dtype
+
+    @property
+    def size(self) -> int:
+        """The number of values."""
+        return self._values.size
+
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions."""
+        return self._values.ndim
+
+    @property
+    def digest(self) -> str:
+        """The first 16 hex digits of the SHA-256."""
+        return self._sha.hex()[:16]
+
+    def tolist(self) -> Any:
+        """Return the values as nested Python floats.
+
+        Returns:
+            ``values.tolist()``.
+        """
+        return self._values.tolist()
+
+    def __array__(self, dtype=None, copy=None) -> np.ndarray:
+        """Return the values for ``np.asarray``, read-only unless copied.
+
+        Args:
+            dtype: Requested dtype; the stored dtype when None.
+            copy: NumPy's copy request: True always copies, False never does.
+
+        Returns:
+            The values as a NumPy array.
+
+        Raises:
+            ValueError: If ``copy`` is False and ``dtype`` needs a cast.
+        """
+        if dtype is None or np.dtype(dtype) == self._values.dtype:
+            return self._values.copy() if copy else self._values
+        if copy is False:
+            raise ValueError(
+                f"changing the dtype of a {type(self).__name__} needs a copy"
+            )
+        return self._values.astype(dtype)
+
+    def __len__(self) -> int:
+        """Return the length of the first axis.
+
+        Returns:
+            ``len(values)``.
+
+        Raises:
+            TypeError: For a 0-D table.
+        """
+        return len(self._values)
+
+    def __getitem__(self, index) -> Any:
+        """Index the values; the result is NumPy.
+
+        Args:
+            index: Any NumPy index.
+
+        Returns:
+            The indexed values, a NumPy array or scalar.
+        """
+        return self._values[index]
+
+    def __float__(self) -> float:
+        """Return the value of a 0-D table as a Python float.
+
+        Returns:
+            The value.
+
+        Raises:
+            TypeError: If the table is not 0-D.
+        """
+        if self._values.ndim:
+            raise TypeError(
+                f"only a 0-D {type(self).__name__} converts to float, "
+                f"not shape {self._values.shape}"
+            )
+        return float(self._values)
+
+    def __eq__(self, other) -> bool:
+        """Compare by identity, then by the full SHA-256; never by array.
+
+        Args:
+            other: The object compared.
+
+        Returns:
+            Whether both are tables of one class with equal digests; False
+            for any other object, a scalar or an array included.
+        """
+        if self is other:
+            return True
+        if type(other) is not type(self):
+            return False
+        return self._sha == other._sha
+
+    def __ne__(self, other) -> bool:
+        """Negate ``__eq__``, so no comparison falls back to the values.
+
+        Args:
+            other: The object compared.
+
+        Returns:
+            Whether the two differ.
+        """
+        return not self == other
+
+    def __hash__(self) -> int:
+        """Hash the full SHA-256.
+
+        Returns:
+            The hash.
+        """
+        return hash(self._sha)
+
+    def __repr__(self) -> str:
+        """Show the shape, the dtype and the digest, not every value.
+
+        Returns:
+            The representation.
+        """
+        v = self._values
+        return f"{type(self).__name__}(shape {v.shape}, {v.dtype.name}, {self.digest})"
+
+
+class HostGrid(HostTable):
+    """An immutable finite 1D float64 host array, hashed and compared by its digest.
+
+    For data that a host-built operator or a static layout depends on, such as
+    a native wavenumber grid: store it on a ``static=True`` field. It is never
+    a leaf, so no fit can free it and no digest of it can go stale. Equality
+    tests identity first and then the full SHA-256 of the float64 bytes, never
+    the array, so ``eqx.filter_jit`` pays a constant cost per dispatch for it.
+    ``-0.0`` is stored as ``0.0``.
+
+    Construct it on the host from any concrete array-like; a tracer is
+    refused. ``values`` is the read-only float64 array and ``digest`` the
+    first 16 hex digits of its SHA-256.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, values: Any):
+        """Copy concrete values into a read-only float64 array.
+
+        Args:
+            values: A concrete, finite 1D array-like.
+
+        Raises:
+            TypeError: If ``values`` is traced.
+            ValueError: If ``values`` is not a finite 1D array.
+        """
+        super().__init__(values, dtype=np.float64)
+
+    def _validate(self, array: np.ndarray) -> None:
+        """Require a finite 1D array."""
+        if array.ndim != 1 or not np.all(np.isfinite(array)):
+            raise ValueError(f"a {type(self).__name__} must be a finite 1D array")
+
+    @staticmethod
+    def _hash(array: np.ndarray) -> bytes:
+        """SHA-256 of the float64 bytes."""
+        return hashlib.sha256(array.tobytes()).digest()
+
+    def __reduce__(self):
+        """Pickle by value, rebuilding through the constructor.
+
+        Returns:
+            The class and its constructor arguments.
+        """
+        return type(self), (self._values,)
 
     @property
     def digest(self) -> str:
@@ -738,25 +988,6 @@ class HostGrid:
             self._values, dtype=float_dtype() if dtype is None else dtype
         )
 
-    def __array__(self, dtype=None, copy=None) -> np.ndarray:
-        """Return the values for ``np.asarray``, read-only unless copied.
-
-        Args:
-            dtype: Requested dtype; the stored float64 when None.
-            copy: NumPy's copy request: True always copies, False never does.
-
-        Returns:
-            The values as a NumPy array.
-
-        Raises:
-            ValueError: If ``copy`` is False and ``dtype`` needs a cast.
-        """
-        if dtype is None or np.dtype(dtype) == self._values.dtype:
-            return self._values.copy() if copy else self._values
-        if copy is False:
-            raise ValueError("changing the dtype of a host grid needs a copy")
-        return self._values.astype(dtype)
-
     def __len__(self) -> int:
         """Return the number of values.
 
@@ -764,30 +995,6 @@ class HostGrid:
             The size of the array.
         """
         return self._values.size
-
-    def __eq__(self, other) -> bool:
-        """Compare by identity, then by the full SHA-256; never by array.
-
-        Args:
-            other: The object compared.
-
-        Returns:
-            Whether both are grids of one class with equal digests, or
-            ``NotImplemented`` for another type.
-        """
-        if self is other:
-            return True
-        if type(other) is not type(self):
-            return NotImplemented
-        return self._sha == other._sha
-
-    def __hash__(self) -> int:
-        """Hash the full SHA-256.
-
-        Returns:
-            The hash.
-        """
-        return hash(self._sha)
 
     def __repr__(self) -> str:
         """Show the size, the ends and the digest, not every value.
