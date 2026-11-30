@@ -1,4 +1,4 @@
-# Moving from 3.x
+# Moving from 3.0 to 4.0
 
 hwoutils 4.0 has one breaking change: `hwoutils.epoch.Epoch` stores a canonical
 split of its Julian date.
@@ -26,6 +26,6 @@ from hwoutils.epoch import Epoch
 a = Epoch(2460000.0, 0.75)
 b = Epoch(2460001.0, -0.25)
 
-# 3.x: a.jd1 == 2460000.0, a.jd2 == 0.75, and a == b is False
-# 4.x: both store jd1 == 2460001.0 and jd2 == -0.25, and a == b is True
+# 3.0: a.jd1 == 2460000.0, a.jd2 == 0.75, and a == b is False
+# 4.0: both store jd1 == 2460001.0 and jd2 == -0.25, and a == b is True
 ```
