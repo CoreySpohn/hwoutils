@@ -445,6 +445,7 @@ def test_host_table_compares_only_with_tables():
     assert (np.float64(2.0) == HostTable(2.0)) is False
     assert (np.float32(2.0) == HostTable(2.0, dtype=np.float32)) is False
     np.testing.assert_array_equal(np.asarray(table), [1.0, 2.0])
+    assert bool(np.all(np.isfinite(table))) and np.sum(table) == 3.0
 
 
 def test_host_table_refuses_lossy_narrowing():

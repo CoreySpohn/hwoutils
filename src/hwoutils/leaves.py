@@ -679,15 +679,13 @@ class HostTable:
     bytes, never the array.
 
     Construct it on the host from any concrete real array-like; a tracer is
-    refused. Indexing returns NumPy values. It takes part in no NumPy
-    arithmetic or ufunc: read ``np.asarray(table)`` or ``table.values`` for
-    those.
+    refused. Indexing returns NumPy values. NumPy ufuncs read the values,
+    except ``np.equal`` and ``np.not_equal``, which compare tables as
+    ``==`` does, so an array or NumPy scalar on the left never compares
+    element by element.
     """
 
     __slots__ = ("_sha", "_values")
-    # NumPy defers every operator to the table, so an array or NumPy scalar on
-    # the left of ``==`` reaches ``__eq__`` instead of comparing the values.
-    __array_ufunc__ = None
 
     def __init__(self, values: Any, dtype: Any = None):
         """Copy concrete values into a read-only float32 or float64 array.
@@ -880,6 +878,31 @@ class HostTable:
                 f"not shape {self._values.shape}"
             )
         return float(self._values)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs) -> Any:
+        """Apply a NumPy ufunc to the values; compare tables only by digest.
+
+        Args:
+            ufunc: The ufunc NumPy dispatches.
+            method: The ufunc method, such as ``"__call__"``.
+            *inputs: The operands, this table among them.
+            **kwargs: The ufunc keywords.
+
+        Returns:
+            For ``np.equal`` and ``np.not_equal`` of two operands, the bool
+            ``==`` gives; otherwise the ufunc of the operands' values.
+        """
+        if (
+            method == "__call__"
+            and ufunc in (np.equal, np.not_equal)
+            and len(inputs) == 2
+            and not kwargs
+        ):
+            a, b = inputs
+            same = a.__eq__(b) if isinstance(a, HostTable) else b.__eq__(a)
+            return same if ufunc is np.equal else not same
+        values = tuple(x._values if isinstance(x, HostTable) else x for x in inputs)
+        return getattr(ufunc, method)(*values, **kwargs)
 
     def __eq__(self, other) -> bool:
         """Compare by identity, then by the full SHA-256; never by array.
