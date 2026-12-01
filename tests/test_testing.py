@@ -83,3 +83,27 @@ def test_precision_pair_uses_a_scale_for_near_zeros():
             (samples,),
             bound=bound,
         )
+
+
+@pytest.mark.float64_only(
+    reason="Precision pair compares float64 and float32 in one process"
+)
+@pytest.mark.parametrize("bad", [-1e-30, np.nan, np.inf, -np.inf])
+def test_precision_pair_refuses_a_bad_bound_or_scale(bad):
+    """Fails if a negative or nonfinite bound or scale reaches the comparison."""
+    args = (jnp.asarray(1.0, dtype=np.float64),)
+    with pytest.raises(ValueError, match="relative error bound must be finite"):
+        precision_pair(lambda x: x, args, bound=bad)
+    with pytest.raises(ValueError, match="comparison scale must be finite"):
+        precision_pair(lambda x: x, args, bound=0.0, scale=bad)
+
+
+@pytest.mark.float64_only(
+    reason="Precision pair compares float64 and float32 in one process"
+)
+def test_precision_pair_accepts_zero_bound_and_scale():
+    """Fails if the closed lower end of the bound or scale range is refused."""
+    args = (jnp.asarray(1.0, dtype=np.float64),)
+    precision_pair(lambda x: x, args, bound=0.0)
+    precision_pair(lambda x: x, args, bound=0.0, scale=0.0)
+    precision_pair(lambda x: x, args, bound=1.0, scale=1.0)
