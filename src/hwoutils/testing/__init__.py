@@ -9,8 +9,17 @@ if TYPE_CHECKING:
         precision_pair,
         ulps,
     )
+    from hwoutils.testing._stored import PeakRtol, PeakUlps, stored_reference
 
-__all__ = ["assert_precision_closed", "precision_pair", "ulps"]
+__all__ = [
+    "PeakRtol",
+    "PeakUlps",
+    "assert_precision_closed",
+    "precision_pair",
+    "stored_reference",
+    "ulps",
+]
+_STORED = {"PeakRtol", "PeakUlps", "stored_reference"}
 
 
 def __getattr__(name):
@@ -26,7 +35,8 @@ def __getattr__(name):
         AttributeError: If the name is not a public numerical helper.
     """
     if name in __all__:
-        helper = getattr(import_module("hwoutils.testing._numerical"), name)
+        module = "_stored" if name in _STORED else "_numerical"
+        helper = getattr(import_module(f"hwoutils.testing.{module}"), name)
         globals()[name] = helper
         return helper
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

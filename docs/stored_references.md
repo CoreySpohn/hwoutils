@@ -1,0 +1,60 @@
+# Stored reference outputs
+
+`hwoutils.testing.stored_reference` compares a computation with outputs saved in an
+`.npz` file. Store a reference only when the change deletes the old route that could
+serve as a live comparison; otherwise compare against that route.
+
+```python
+import numpy as np
+
+from hwoutils.testing import PeakUlps, stored_reference
+
+
+def test_outputs_match_stored(precision):
+    outputs = {"position": position(), "step_count": steps()}
+    stored_reference(
+        "tests/reference/outputs.npz",
+        precision,
+        outputs,
+        PeakUlps(4),
+        "MYLIB_REGEN_GOLDEN",
+    )
+```
+
+## What it checks
+
+- The file holds one key set per precision lane, stored as `float32/<key>` and
+  `float64/<key>`. `lane` is the pytest `precision` fixture's value, a lane name or a
+  dtype; the lanes are named as in {doc}`jax_configuration`. Pass `lane=None` for a
+  file that holds a single lane with plain keys.
+- Integer and boolean leaves compare exactly. Shape and dtype must match.
+- A floating leaf passes when its largest absolute difference is within the bound of
+  its key. `PeakUlps(n)` allows `n` rounding operations at the largest magnitude of
+  the stored array (`hwoutils.testing.ulps`). `PeakRtol(r)` allows the fraction `r`
+  of that magnitude, for a bound measured on another machine. Give one bound for all
+  keys, or a function from key to bound.
+- Every key is checked before the test fails. The failure lists each failing key with
+  its worst difference, and the returned dictionary holds each key's worst difference
+  in units of its bound (a value above one fails).
+- Keys that are computed but not stored, or stored but not computed, fail.
+
+## Choosing a bound
+
+A bitwise pin made on one machine can fail on another, because XLA vectorizes
+differently. Take `n` as four times the larger of the largest differences observed on
+the two machines, and write that basis in the test's docstring. A bound that comes
+from amplified round-off (a Kalman update, say) is better stated with `PeakRtol` and
+its measurement.
+
+## Regenerating
+
+Set the named environment variable to `1` and run the test under the lane to
+regenerate:
+
+```bash
+MYLIB_REGEN_GOLDEN=1 pytest tests/test_outputs.py --precision=float64
+```
+
+Only the running lane's keys are rewritten; the other lane keeps its stored values.
+With `lane=None` the whole file is replaced. Review the diff of the `.npz` file as
+you would any change of a reference value.

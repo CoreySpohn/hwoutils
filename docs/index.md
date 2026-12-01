@@ -42,6 +42,7 @@ memory
 testbudget
 internal_refs
 precision_guard
+stored_references
 migration
 ```
 
