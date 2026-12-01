@@ -115,7 +115,7 @@ what host-only guards must skip. Nothing else should test array types.
 Three helpers build on `is_traced`. `holds_tracer(values)` looks through nested lists and tuples.
 `is_concrete(*trees)` is true when no leaf of any pytree is a tracer; a Python number is concrete.
 `require_range(name, value, low, high)` raises `ValueError` for a concrete nonfinite or out-of-range
-value and does nothing on a traced one; `open_low` and `open_high` make an end exclusive. In a
+value and does nothing on a traced one; `open_low` and `open_high` make an end exclusive, and an infinite bound always prints open, as in `[0.0, inf)`. In a
 container that mixes traced and concrete leaves, the concrete leaves are checked. Values are compared
 in their own dtype, so a float64 `1 + 1e-12` is refused against a bound of 1. A value that is not a real
 number or array (`None`, a string, a PRNG key) raises a `TypeError` that names the argument.

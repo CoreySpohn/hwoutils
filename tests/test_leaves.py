@@ -787,10 +787,21 @@ def test_require_range_inclusive_bounds():
 def test_require_range_exclusive_bounds():
     require_range("s", 1.0, 0.0, open_low=True)
     require_range("s", 0.5, 0.0, 1.0, open_low=True, open_high=True)
-    with pytest.raises(ValueError, match=r"s must be finite and in \(0.0, inf\]"):
+    with pytest.raises(ValueError, match=r"s must be finite and in \(0.0, inf\)"):
         require_range("s", 0.0, 0.0, open_low=True)
     with pytest.raises(ValueError, match=r"in \[0.0, 1.0\)"):
         require_range("s", 1.0, 0.0, 1.0, open_high=True)
+
+
+def test_require_range_prints_an_infinite_bound_open():
+    with pytest.raises(ValueError, match=r"in \[0.0, inf\)"):
+        require_range("s", -1.0, 0.0)
+    with pytest.raises(ValueError, match=r"in \(-inf, 1.0\]"):
+        require_range("s", 2.0, high=1.0)
+    with pytest.raises(ValueError, match=r"in \(-inf, 1.0\)"):
+        require_range("s", 2.0, high=1.0, open_high=True)
+    with pytest.raises(ValueError, match=r"in \(-inf, inf\)"):
+        require_range("s", float("inf"))
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 1j])

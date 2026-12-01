@@ -720,7 +720,9 @@ def require_range(
     Raises:
         ValueError: If any element is NaN, infinite, complex or outside the
             range. The message reads ``"<name> must be finite and in [low,
-            high]"``, with ``(`` or ``)`` for an open end.
+            high]"``, with ``(`` or ``)`` for an open end. An infinite bound is
+            never included, so it always prints with an open bracket, as in
+            ``[0.0, inf)``.
         TypeError: If a concrete leaf is not a real number or an array of real
             numbers (``None``, a string, a PRNG key, a ragged list). The
             message names the argument.
@@ -753,8 +755,8 @@ def _require_range_leaf(name, leaf, low, high, open_low, open_high):
         inside = np.isfinite(array) & (array > low if open_low else array >= low)
         inside &= array < high if open_high else array <= high
     if not bool(np.all(inside)):
-        left = "(" if open_low else "["
-        right = ")" if open_high else "]"
+        left = "(" if open_low or np.isinf(low) else "["
+        right = ")" if open_high or np.isinf(high) else "]"
         raise ValueError(f"{name} must be finite and in {left}{low}, {high}{right}")
 
 
