@@ -27,12 +27,18 @@ def test_outputs_match_stored(precision):
   `float64/<key>`. `lane` is the pytest `precision` fixture's value, a lane name or a
   dtype; the lanes are named as in {doc}`jax_configuration`. Pass `lane=None` for a
   file that holds a single lane with plain keys.
-- Integer and boolean leaves compare exactly. Shape and dtype must match.
+- Integer, boolean, string (`str` or `bytes`) and datetime leaves compare exactly, so
+  there is no need to encode text as integers; string width is not part of the value.
+  Shape and dtype must match. Object arrays are not supported.
 - A floating leaf passes when its largest absolute difference is within the bound of
   its key. `PeakUlps(n)` allows `n` rounding operations at the largest magnitude of
   the stored array (`hwoutils.testing.ulps`). `PeakRtol(r)` allows the fraction `r`
   of that magnitude, for a bound measured on another machine. Give one bound for all
-  keys, or a function from key to bound.
+  keys, or a function from key to bound; anything else raises `TypeError`.
+- Non-finite entries (`inf`, `-inf`, `nan`) of a floating leaf must match in position
+  and value, with `nan` equal to `nan` and `inf` equal only to `inf` of the same sign.
+  The bound applies to the finite entries only, and the peak is taken over the finite
+  entries of the stored array.
 - Every key is checked before the test fails. The failure lists each failing key with
   its worst difference, and the returned dictionary holds each key's worst difference
   in units of its bound (a value above one fails).
@@ -49,12 +55,15 @@ its measurement.
 ## Regenerating
 
 Set the named environment variable to `1` and run the test under the lane to
-regenerate:
+regenerate. Only `1` regenerates: an unset or empty variable compares, and any other
+value (`0`, `true`) raises `ValueError` so a typo is never silent.
 
 ```bash
 MYLIB_REGEN_GOLDEN=1 pytest tests/test_outputs.py --precision=float64
 ```
 
 Only the running lane's keys are rewritten; the other lane keeps its stored values.
-With `lane=None` the whole file is replaced. Review the diff of the `.npz` file as
+With `lane=None` the whole file is replaced. The file is written compressed, at
+exactly the path given (a path without the `.npz` suffix is kept as written), and keys
+may have any name, including `file`. Review the diff of the `.npz` file as
 you would any change of a reference value.

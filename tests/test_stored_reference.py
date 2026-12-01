@@ -1,5 +1,7 @@
 """Stored-reference helper: exact ints, per-key bounds, all-key reports, regen."""
 
+import zipfile
+
 import numpy as np
 import pytest
 
@@ -56,26 +58,25 @@ def test_integers_and_booleans_compare_exactly(store, precision):
     assert "flag: 1 exact mismatches" in str(error.value)
 
 
-def test_ulps_bound_is_the_ulps_of_the_peak(store, precision):
-    """Fails if a shift just inside the ulps bound fails or one just outside passes."""
-    bound = float(ulps(4, np.asarray(4.0, precision)))
-    inside = _values(precision, x=np.array([1.0, 2.0, 4.0 + 0.9 * bound], precision))
-    stored_reference(store, precision, inside, PeakUlps(4), ENV)
-    outside = _values(precision, x=np.array([1.0, 2.0, 4.0 + 3.0 * bound], precision))
+def _bound_probe(store, precision, bound, allowed):
+    """Pass at 0.95 of the bound and fail at 1.1 of it, so a wrong bound shows."""
+    inside = _values(precision, x=np.array([1.0, 2.0, 4.0 + 0.95 * allowed], precision))
+    stored_reference(store, precision, inside, bound, ENV)
+    outside = _values(precision, x=np.array([1.0, 2.0, 4.0 + 1.1 * allowed], precision))
     with pytest.raises(AssertionError, match="x: "):
-        stored_reference(store, precision, outside, PeakUlps(4), ENV)
+        stored_reference(store, precision, outside, bound, ENV)
+
+
+def test_ulps_bound_is_the_ulps_of_the_peak(store, precision):
+    """Fails if a shift of 0.95 of the ulps bound fails or 1.1 of it passes."""
+    allowed = float(ulps(100, np.asarray(4.0, precision)))
+    _bound_probe(store, precision, PeakUlps(100), allowed)
 
 
 def test_relative_bound_scales_with_the_peak(store, precision):
-    """Fails if a stated relative bound is not applied to the peak of the key."""
-    shifted = _values(precision, x=np.array([1.0, 2.0, 4.0 + 0.04], precision))
-    stored_reference(
-        store, precision, shifted, PeakRtol(0.02), ENV
-    )  # tol: algorithm, 2% of peak
-    with pytest.raises(AssertionError):
-        stored_reference(
-            store, precision, shifted, PeakRtol(0.005), ENV
-        )  # tol: algorithm, 0.5% of peak
+    """Fails if a shift of 0.95 of the relative bound fails or 1.1 of it passes."""
+    # tol: algorithm, 2% of peak
+    _bound_probe(store, precision, PeakRtol(0.02), 0.02 * 4.0)
 
 
 def test_bounds_may_depend_on_the_key(store, precision):
@@ -152,10 +153,23 @@ def test_regeneration_rewrites_only_the_running_lane(store, precision, monkeypat
 
 def test_nothing_is_written_unless_the_variable_is_one(store, precision, monkeypatch):
     """Fails if a differing run rewrites the file without the variable set to 1."""
-    monkeypatch.setenv(ENV, "0")
     bad = _values(precision, x=np.array([1.0, 2.0, 5.0], precision))
     with pytest.raises(AssertionError):
         stored_reference(store, precision, bad, PeakUlps(4), ENV)
+    monkeypatch.setenv(ENV, "")
+    with pytest.raises(AssertionError):
+        stored_reference(store, precision, bad, PeakUlps(4), ENV)
+    assert np.load(store)[f"{precision.name}/x"][2] == 4.0
+
+
+@pytest.mark.parametrize("value", ["0", "true", "yes", "2"])
+def test_a_regeneration_value_other_than_one_raises(
+    store, precision, monkeypatch, value
+):
+    """Fails if a typo in the variable is silent or rewrites the file."""
+    monkeypatch.setenv(ENV, value)
+    with pytest.raises(ValueError, match=ENV):
+        stored_reference(store, precision, _values(precision), PeakUlps(4), ENV)
     assert np.load(store)[f"{precision.name}/x"][2] == 4.0
 
 
@@ -170,3 +184,73 @@ def test_single_lane_file_has_unprefixed_keys(tmp_path, monkeypatch):
     monkeypatch.delenv(ENV)
     assert np.load(path).files == ["a"]
     stored_reference(path, None, {"a": np.array([1.0, 3.0])}, PeakUlps(4), ENV)
+
+
+def test_strings_and_other_non_numeric_leaves_compare_exactly(tmp_path):
+    """Fails if a string or datetime leaf is rejected, ignored or compared loosely."""
+    path = tmp_path / "text.npz"
+    stored = {
+        "names": np.array(["a", "bc"]),
+        "raw": np.array([b"x", b"yz"]),
+        "when": np.array(["2026-01-01"], "datetime64[D]"),
+    }
+    np.savez(path, **stored)
+    ratios = stored_reference(path, None, dict(stored), PeakUlps(4), ENV)
+    assert ratios == {"names": 0.0, "raw": 0.0, "when": 0.0}
+    wider = {**stored, "names": np.array(["a", "bc"], "U9")}
+    stored_reference(path, None, wider, PeakUlps(4), ENV)  # width is not a value
+    changed = {
+        "names": np.array(["a", "bd"]),
+        "raw": np.array([b"x", b"yz"]),
+        "when": np.array(["2026-01-02"], "datetime64[D]"),
+    }
+    with pytest.raises(AssertionError) as error:
+        stored_reference(path, None, changed, PeakUlps(4), ENV)
+    assert "names: 1 exact mismatches" in str(error.value)
+    assert "when: 1 exact mismatches" in str(error.value)
+    assert "raw" not in str(error.value)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex128])
+def test_non_finite_entries_match_by_position_and_value(tmp_path, dtype, recwarn):
+    """Fails if inf or NaN cannot be pinned, mismatches pass, or the peak counts inf."""
+    path = tmp_path / "inf.npz"
+    stored = np.array([1.0, np.inf, -np.inf, np.nan, 4.0]).astype(dtype)
+    np.savez(path, v=stored)
+    stored_reference(path, None, {"v": stored.copy()}, PeakUlps(4), ENV)
+    # The bound comes from the finite peak, 4, not from the infinite entries.
+    allowed = float(ulps(100, np.asarray(4.0, stored.real.dtype)))
+    near = stored.copy()
+    near[4] += 0.95 * allowed
+    stored_reference(path, None, {"v": near}, PeakUlps(100), ENV)
+    near[4] = stored[4] + 1.1 * allowed
+    with pytest.raises(AssertionError, match="v: "):
+        stored_reference(path, None, {"v": near}, PeakUlps(100), ENV)
+    for index, replacement in ((1, -np.inf), (2, np.inf), (3, np.inf), (0, np.nan)):
+        wrong = stored.copy()
+        wrong[index] = replacement
+        with pytest.raises(AssertionError, match="non-finite"):
+            stored_reference(path, None, {"v": wrong}, PeakRtol(1.0), ENV)
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_regeneration_is_compressed_and_keeps_awkward_names(tmp_path, monkeypatch):
+    """Fails if regeneration is uncompressed, drops a key named file or the suffix."""
+    path = tmp_path / "ref"  # no .npz suffix
+    values = {"file": np.zeros(10_000), "allow_pickle": np.arange(3)}
+    monkeypatch.setenv(ENV, "1")
+    stored_reference(path, None, values, PeakUlps(4), ENV)
+    monkeypatch.delenv(ENV)
+    assert path.exists()
+    assert not path.with_suffix(".npz").exists()
+    with zipfile.ZipFile(path) as archive:
+        sizes = {i.filename: i for i in archive.infolist()}
+    assert sizes["file.npy"].compress_size < sizes["file.npy"].file_size // 10
+    stored_reference(path, None, values, PeakUlps(4), ENV)
+
+
+@pytest.mark.parametrize("bad", [1e-6, 4, None, "ulps"])
+def test_a_bound_that_is_not_a_bound_raises_a_clear_error(store, precision, bad):
+    """Fails if a bare number or other non-bound gives an obscure error."""
+    with pytest.raises(TypeError, match=r"PeakUlps.*PeakRtol"):
+        stored_reference(store, precision, _values(precision), bad, ENV)
