@@ -7,6 +7,7 @@ import pytest
 
 from hwoutils.testing import PeakRtol, PeakUlps, stored_reference, ulps
 
+pytest_plugins = ["pytester"]
 ENV = "HWOUTILS_TEST_REGEN"
 
 
@@ -254,3 +255,37 @@ def test_a_bound_that_is_not_a_bound_raises_a_clear_error(store, precision, bad)
     """Fails if a bare number or other non-bound gives an obscure error."""
     with pytest.raises(TypeError, match=r"PeakUlps.*PeakRtol"):
         stored_reference(store, precision, _values(precision), bad, ENV)
+
+
+_REPORT_TESTS = """
+import numpy as np
+from hwoutils.testing import PeakUlps, stored_reference
+
+def test_a(tmp_path, precision):
+    path = tmp_path / "ref.npz"
+    np.savez(path, **{f"{precision.name}/x": np.array([1.0, 2.0, 4.0], precision),
+                      f"{precision.name}/y": np.array([1.0, 2.0, 4.0], precision)})
+    base = np.array([1.0, 2.0, 4.0], precision)
+    one = np.spacing(base[-1])
+    x = base + np.array([0, 0, 1]) * one
+    stored_reference(path, precision, {"x": x, "y": base}, PeakUlps(4), "REGEN")
+"""
+
+
+@pytest.mark.parametrize("xdist", [False, True])
+def test_pass_reports_worst_ratio_per_file_and_lane(pytester, monkeypatch, xdist):
+    """Fails if a green run hides the worst ratio or prints when nothing ran."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    pytester.makepyfile(test_report=_REPORT_TESTS, test_quiet="def test_b(): pass")
+    args = ["-p", "hwoutils.testing.precision", "--precision=float64"]
+    if xdist:
+        monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+        args += ["-n", "2", "-p", "xdist"]
+    result = pytester.runpytest_subprocess(*args, "test_report.py")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(
+        ["*stored references*", "*ref.npz  float64   worst 0.25 of bound  (key x)"]
+    )
+    quiet = pytester.runpytest_subprocess(*args[:3], "test_quiet.py")
+    quiet.assert_outcomes(passed=1)
+    assert "stored references" not in quiet.stdout.str()

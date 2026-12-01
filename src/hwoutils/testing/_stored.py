@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from hwoutils.testing._numerical import ulps
+from hwoutils.testing._stored_report import record
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,10 @@ def stored_reference(
             test's docstring.
         regen_env: Name of the environment variable that regenerates the lane.
 
+    Every passing call also records its worst ratio per file and lane; the pytest
+    precision plugin prints them in a "stored references" section of the terminal
+    summary, so the margin of a passing run is visible in CI logs.
+
     Returns:
         Each float or integer key's worst difference in units of its bound (the
         count of mismatches for an integer key); every entry is at most one.
@@ -213,4 +218,5 @@ def stored_reference(
             f"{len(failures)} of {len(ratios)} keys left the stored reference "
             f"({where}):\n" + "\n".join(failures)
         )
+    record(str(path), name, ratios)
     return ratios

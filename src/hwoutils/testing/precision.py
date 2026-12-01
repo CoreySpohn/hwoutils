@@ -123,3 +123,46 @@ def precision(pytestconfig: pytest.Config) -> np.dtype:
         The test suite's float32 or float64 dtype.
     """
     return np.dtype(pytestconfig.stash[_LANE])
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Send an xdist worker's stored-reference ratios to the controller.
+
+    Args:
+        session: Pytest session; only a worker has ``workeroutput``.
+    """
+    from hwoutils.testing import _stored_report
+
+    output = getattr(session.config, "workeroutput", None)
+    if output is not None:
+        output["hwoutils_stored_references"] = _stored_report.export()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error) -> None:
+    """Collect an xdist worker's stored-reference ratios on the controller.
+
+    Args:
+        node: The finished xdist worker node.
+        error: Crash information, unused.
+    """
+    from hwoutils.testing import _stored_report
+
+    rows = getattr(node, "workeroutput", {}).get("hwoutils_stored_references")
+    if rows:
+        _stored_report.merge(rows)
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """Print the worst stored-reference ratio per file and lane, when any ran.
+
+    Args:
+        terminalreporter: Pytest terminal reporter.
+    """
+    from hwoutils.testing import _stored_report
+
+    lines = _stored_report.lines()
+    if lines:
+        terminalreporter.section("stored references")
+        for line in lines:
+            terminalreporter.write_line(line)

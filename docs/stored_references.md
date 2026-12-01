@@ -44,6 +44,24 @@ def test_outputs_match_stored(precision):
   in units of its bound (a value above one fails).
 - Keys that are computed but not stored, or stored but not computed, fail.
 
+## Margin on a passing run
+
+Every passing call records its worst ratio per file and lane. The `hwoutils.testing.precision`
+pytest plugin prints them at the end of the run, so the CI log of a green run shows the margin:
+
+```text
+============================== stored references ===============================
+tests/reference/outputs.npz  float64   worst 0.25 of bound  (key position)
+```
+
+Read it on the Linux runner: a ratio near 0.25 means the bound is four times the
+observed maximum, and a ratio above that means the Linux difference was larger than the
+one the bound was sized for. Failing calls print their ratios in the failure instead,
+and nothing is printed when no stored reference ran. Consumers need nothing beyond the
+precision plugin they already load (the installed entry point, or `-p
+hwoutils.testing.precision`); under pytest-xdist the workers' ratios are merged on the
+controller.
+
 ## Choosing a bound
 
 A bitwise pin made on one machine can fail on another, because XLA vectorizes
