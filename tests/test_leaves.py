@@ -803,6 +803,30 @@ def test_require_range_refuses_nonfinite_and_complex(bad):
 
 def test_require_range_is_a_noop_on_traced_values():
     assert _traced_probe(lambda x: require_range("v", x * 100.0, 0.0, 1.0)) is None
-    assert _traced_probe(lambda x: require_range("v", [x, 5.0], 0.0, 1.0)) is None
+    assert _traced_probe(lambda x: require_range("v", [x, 0.5], 0.0, 1.0)) is None
     with pytest.raises(ValueError):
         jax.jit(lambda x: require_range("v", 5.0, 0.0, 1.0) or x)(1.0)
+
+
+def test_require_range_checks_the_concrete_leaves_of_a_mixed_container():
+    with pytest.raises(ValueError, match="v must be finite"):
+        _traced_probe(lambda x: require_range("v", [x, 5.0], 0.0, 1.0))
+    with pytest.raises(ValueError, match="v must be finite"):
+        _traced_probe(lambda x: require_range("v", {"a": x, "b": np.nan}, 0.0, 1.0))
+
+
+def test_require_range_compares_in_the_values_own_dtype():
+    with pytest.raises(ValueError, match="p must be finite"):
+        require_range("p", np.float64(1.0 + 1e-12), 0.0, 1.0)
+    require_range("p", np.float32(1.0 + 1e-12), 0.0, 1.0)
+    require_range("p", True, 0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, "1.0", [1.0, "a"], jax.random.key(0), np.array([1.0, None], dtype=object)],
+    ids=["none", "string", "mixed-list", "typed-key", "object-array"],
+)
+def test_require_range_names_the_argument_for_a_non_number(bad):
+    with pytest.raises(TypeError, match="n_things must be a real number"):
+        require_range("n_things", bad, 0.0, 1.0)

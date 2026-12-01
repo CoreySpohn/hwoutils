@@ -698,12 +698,20 @@ def require_range(
 ) -> None:
     """Refuse a concrete value that is nonfinite or outside a range.
 
-    A construction-time check for host values. It does nothing when ``value``
-    is, or holds, a tracer, so a constructor can call it under ``jit``.
+    A construction-time check for host values. A traced value is not checked,
+    so a constructor can call it under ``jit``. A container that mixes traced
+    and concrete leaves has its concrete leaves checked and its traced leaves
+    skipped.
+
+    Each element is compared in the dtype of the value itself, with no
+    narrowing or widening first: a float64 value of ``1 + 1e-12`` against a
+    bound of ``1`` is refused, while the same Python float held as float32 is
+    not. A bool counts as the number 0 or 1.
 
     Args:
         name: The parameter name used in the message.
-        value: A number or an array; every element is checked.
+        value: A number or an array, or a pytree of them; every element is
+            checked.
         low: Lower bound, inclusive unless ``open_low``.
         high: Upper bound, inclusive unless ``open_high``.
         open_low: Exclude ``low`` itself.
@@ -713,10 +721,32 @@ def require_range(
         ValueError: If any element is NaN, infinite, complex or outside the
             range. The message reads ``"<name> must be finite and in [low,
             high]"``, with ``(`` or ``)`` for an open end.
+        TypeError: If a concrete leaf is not a real number or an array of real
+            numbers (``None``, a string, a PRNG key, a ragged list). The
+            message names the argument.
     """
-    if not is_concrete(value):
-        return
-    array = np.asarray(value)
+    if is_concrete(value):
+        leaves = [value]
+    else:
+        leaves = [leaf for leaf in jax.tree.leaves(value) if not is_traced(leaf)]
+    for leaf in leaves:
+        _require_range_leaf(name, leaf, low, high, open_low, open_high)
+
+
+def _require_range_leaf(name, leaf, low, high, open_low, open_high):
+    """Check one concrete leaf for ``require_range``."""
+    try:
+        array = np.asarray(leaf)
+    except (TypeError, ValueError) as err:
+        raise TypeError(
+            f"{name} must be a real number or an array of real numbers, "
+            f"got {type(leaf).__name__}"
+        ) from err
+    if array.dtype.kind not in "biufc":
+        raise TypeError(
+            f"{name} must be a real number or an array of real numbers, "
+            f"got {type(leaf).__name__}"
+        )
     if np.iscomplexobj(array):
         inside = np.zeros(array.shape, dtype=bool)
     else:
