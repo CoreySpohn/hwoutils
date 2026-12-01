@@ -63,11 +63,14 @@ __all__ = [
     "as_leaf",
     "canonical",
     "check_tree",
+    "holds_tracer",
+    "is_concrete",
     "is_data",
     "is_foreign",
     "is_owned",
     "is_param",
     "is_traced",
+    "require_range",
     "require_tree",
 ]
 
@@ -648,18 +651,81 @@ def canonical(
     return jax.tree.map_with_path(convert, tree, is_leaf=stop)
 
 
-def _holds_tracer(values) -> bool:
+def holds_tracer(values) -> bool:
     """Whether a value, or an element of a nested list or tuple, is traced.
 
     Only Python sequences are entered: an array (an ndarray subclass with a
     pytree registration included) is concrete by type, and walking it as a
     pytree could build host tables again.
+
+    Args:
+        values: A value, or a nested list or tuple of values.
+
+    Returns:
+        True when any entry is a JAX tracer.
     """
     if is_traced(values):
         return True
     if isinstance(values, (list, tuple)):
-        return any(_holds_tracer(item) for item in values)
+        return any(holds_tracer(item) for item in values)
     return False
+
+
+def is_concrete(*trees: Any) -> bool:
+    """Whether no leaf of any tree is a tracer, so a host check can read them.
+
+    Every leaf is walked, not arrays only, so a tracer held in a tuple, a dict
+    or a Module is found. Python numbers, NumPy values and ``None`` are
+    concrete.
+
+    Args:
+        *trees: Any pytrees.
+
+    Returns:
+        True when no leaf is a JAX tracer (also when no tree is given).
+    """
+    return not any(is_traced(leaf) for leaf in jax.tree.leaves(trees))
+
+
+def require_range(
+    name: str,
+    value: Any,
+    low: float = -float("inf"),
+    high: float = float("inf"),
+    *,
+    open_low: bool = False,
+    open_high: bool = False,
+) -> None:
+    """Refuse a concrete value that is nonfinite or outside a range.
+
+    A construction-time check for host values. It does nothing when ``value``
+    is, or holds, a tracer, so a constructor can call it under ``jit``.
+
+    Args:
+        name: The parameter name used in the message.
+        value: A number or an array; every element is checked.
+        low: Lower bound, inclusive unless ``open_low``.
+        high: Upper bound, inclusive unless ``open_high``.
+        open_low: Exclude ``low`` itself.
+        open_high: Exclude ``high`` itself.
+
+    Raises:
+        ValueError: If any element is NaN, infinite, complex or outside the
+            range. The message reads ``"<name> must be finite and in [low,
+            high]"``, with ``(`` or ``)`` for an open end.
+    """
+    if not is_concrete(value):
+        return
+    array = np.asarray(value)
+    if np.iscomplexobj(array):
+        inside = np.zeros(array.shape, dtype=bool)
+    else:
+        inside = np.isfinite(array) & (array > low if open_low else array >= low)
+        inside &= array < high if open_high else array <= high
+    if not bool(np.all(inside)):
+        left = "(" if open_low else "["
+        right = ")" if open_high else "]"
+        raise ValueError(f"{name} must be finite and in {left}{low}, {high}{right}")
 
 
 class HostTable:
@@ -705,7 +771,7 @@ class HostTable:
         if isinstance(values, HostTable):
             source = values._values
         else:
-            if _holds_tracer(values):
+            if holds_tracer(values):
                 raise TypeError(
                     f"a {type(self).__name__} must be concrete; build it on the "
                     "host, outside any traced function"

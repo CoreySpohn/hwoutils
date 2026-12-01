@@ -112,6 +112,11 @@ ours to constrain. The public `is_foreign(node, foreign=())` predicate identifie
 `is_data` selects what to slice, stack, copy or serialize, `is_param` what a fit may free, and `is_traced`
 what host-only guards must skip. Nothing else should test array types.
 
+Three helpers build on `is_traced`. `holds_tracer(values)` looks through nested lists and tuples.
+`is_concrete(*trees)` is true when no leaf of any pytree is a tracer; a Python number is concrete.
+`require_range(name, value, low, high)` raises `ValueError` for a concrete nonfinite or out-of-range
+value and does nothing on a traced one; `open_low` and `open_high` make an end exclusive.
+
 ## Static grids
 
 Data that a host build depends on, such as a wavelength grid an operator is built on, is held as a

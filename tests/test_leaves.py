@@ -28,8 +28,11 @@ from hwoutils.leaves import (
     as_leaf,
     canonical,
     check_tree,
+    holds_tracer,
+    is_concrete,
     is_foreign,
     is_owned,
+    require_range,
     require_tree,
 )
 
@@ -731,3 +734,75 @@ def test_canonical_places_once_without_staging_on_the_default_device():
     """
     env = dict(os.environ, XLA_FLAGS="--xla_force_host_platform_device_count=2")
     subprocess.run([sys.executable, "-c", _TWO_CPUS], check=True, env=env)
+
+
+class _Box(eqx.Module):
+    """A Module with one field, for tracer-in-Module checks."""
+
+    v: object
+
+
+def _traced_probe(fn):
+    """Run ``fn`` on a traced scalar and return what it saw."""
+    seen = []
+
+    def run(x):
+        seen.append(fn(x))
+        return x
+
+    jax.jit(run)(jnp.asarray(1.0))
+    return seen[0]
+
+
+def test_holds_tracer_enters_sequences_only():
+    assert not holds_tracer(1.0)
+    assert not holds_tracer([1.0, (2.0, np.arange(3))])
+    assert _traced_probe(holds_tracer)
+    assert _traced_probe(lambda x: holds_tracer([1.0, (2.0, x)]))
+    assert not _traced_probe(lambda x: holds_tracer({"a": x}))
+
+
+def test_is_concrete_walks_every_leaf():
+    assert is_concrete()
+    assert is_concrete(1.0, None, (2, [3.0]), {"a": np.ones(2)}, jnp.ones(2))
+    assert not _traced_probe(is_concrete)
+    assert not _traced_probe(lambda x: is_concrete(1.0, {"k": (2, [x])}))
+    assert not _traced_probe(
+        lambda x: is_concrete(eqx.tree_at(lambda m: m.v, _Box(0.0), x))
+    )
+
+
+def test_require_range_inclusive_bounds():
+    require_range("p", 0.0, 0.0, 1.0)
+    require_range("p", 1.0, 0.0, 1.0)
+    require_range("p", [0.0, 0.5, 1.0], 0.0, 1.0)
+    require_range("p", jnp.asarray([0.2, 0.9]), 0.0, 1.0)
+    require_range("p", 1e30)
+    with pytest.raises(ValueError, match=r"p must be finite and in \[0.0, 1.0\]"):
+        require_range("p", 1.0 + 0.5, 0.0, 1.0)
+    with pytest.raises(ValueError, match="p must be finite"):
+        require_range("p", [0.5, -0.5], 0.0, 1.0)
+
+
+def test_require_range_exclusive_bounds():
+    require_range("s", 1.0, 0.0, open_low=True)
+    require_range("s", 0.5, 0.0, 1.0, open_low=True, open_high=True)
+    with pytest.raises(ValueError, match=r"s must be finite and in \(0.0, inf\]"):
+        require_range("s", 0.0, 0.0, open_low=True)
+    with pytest.raises(ValueError, match=r"in \[0.0, 1.0\)"):
+        require_range("s", 1.0, 0.0, 1.0, open_high=True)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 1j])
+def test_require_range_refuses_nonfinite_and_complex(bad):
+    with pytest.raises(ValueError, match="must be finite"):
+        require_range("v", bad)
+    with pytest.raises(ValueError, match="must be finite"):
+        require_range("v", [1.0, bad])
+
+
+def test_require_range_is_a_noop_on_traced_values():
+    assert _traced_probe(lambda x: require_range("v", x * 100.0, 0.0, 1.0)) is None
+    assert _traced_probe(lambda x: require_range("v", [x, 5.0], 0.0, 1.0)) is None
+    with pytest.raises(ValueError):
+        jax.jit(lambda x: require_range("v", 5.0, 0.0, 1.0) or x)(1.0)
