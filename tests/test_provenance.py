@@ -236,3 +236,79 @@ def test_display_key_is_only_for_display(monkeypatch):
         (),
         (("a", "int:1", "int:2"),),
     )
+
+
+def _tree_digest_by_hand(entries):
+    """SHA-256 of the documented preimage, built without the helper."""
+    digest = hashlib.sha256()
+    for key, array in entries:
+        data = array.tobytes()
+        digest.update(f"{key}|{array.dtype.str}|{array.shape}|{len(data)}|".encode())
+        digest.update(data)
+    return f"tree:{len(entries)}:sha256:{digest.hexdigest()}"
+
+
+def test_stamp_tree_matches_an_independent_digest():
+    """Fails if the tree digest drops a leaf's key, dtype, shape or bytes.
+
+    Truth: SHA-256 of the stated preimage for a known tree, exact equality.
+    """
+    tree = {
+        "a": np.arange(3, dtype=np.float32),
+        "b": (np.eye(2, dtype=np.float32), np.int32(7)),
+    }
+    expected = _tree_digest_by_hand(
+        [
+            ("['a']", np.arange(3, dtype=np.float32)),
+            ("['b'][0]", np.eye(2, dtype=np.float32)),
+            ("['b'][1]", np.asarray(7, dtype=np.int32)),
+        ]
+    )
+    assert prov.stamp_tree(tree) == expected
+    assert prov.stamp_tree(jax.tree.map(jnp.asarray, tree)) == (
+        prov.stamp_tree(jax.tree.map(np.asarray, tree))
+    )
+
+
+def test_stamp_tree_is_sensitive_to_value_dtype_shape_and_structure():
+    """Fails if a one-ULP, dtype, shape, key or sign-of-zero change is not seen.
+
+    Truth: any change of what the digest covers gives a different string.
+    """
+    base = {"x": np.array([1.0, 2.0]), "y": np.zeros(2)}
+    ref = prov.stamp_tree(base)
+    ulp = np.nextafter(2.0, 3.0)
+    variants = (
+        {**base, "x": np.array([1.0, ulp])},
+        {**base, "x": np.array([1.0, 2.0], dtype=np.float32)},
+        {**base, "x": np.array([[1.0, 2.0]])},
+        {**base, "y": np.array([-0.0, 0.0])},
+        {"x2": base["x"], "y": base["y"]},
+        {"x": base["x"]},
+    )
+    digests = {prov.stamp_tree(v) for v in variants}
+    assert ref not in digests and len(digests) == len(variants)
+    assert prov.stamp_tree(dict(base)) == ref
+    assert prov.stamp_tree({"k": "a"}) != prov.stamp_tree({"k": "b"})
+    with pytest.raises(TypeError, match=r"scene.*'k'"):
+        prov.stamp_tree({"k": object()}, label="scene")
+
+
+def test_stamp_tree_is_unknown_when_a_leaf_is_traced():
+    """Fails if a traced leaf is digested or raises instead of reporting unknown.
+
+    Truth: under a trace the digest cannot be computed, so the result is
+    ``UNKNOWN`` and a comparison against a known digest is unverified.
+    """
+    seen = []
+
+    @jax.jit
+    def staged(x):
+        seen.append(prov.stamp_tree({"x": x, "y": np.ones(1)}))
+        return x
+
+    staged(jnp.ones(2))
+    assert seen == [prov.UNKNOWN]
+    known = prov.stamp_tree({"x": np.ones(2)})
+    result = prov.compare_stamps((("t", known),), (("t", prov.UNKNOWN),))
+    assert result.unverified == ("t",)

@@ -79,6 +79,51 @@ def stamp_value(value: object, *, label: str = "") -> str:
     raise TypeError(f"unsupported build fact for {label!r}: {type(value).__name__}")
 
 
+def stamp_tree(tree: object, *, label: str = "") -> str:
+    """Digest every leaf of a pytree as one typed build fact.
+
+    Each leaf contributes its key path, dtype, shape and raw bytes, so the
+    digest changes with any leaf value (bitwise, ``-0.0`` and NaN payloads
+    included), dtype or shape, and with the tree's field names and leaf order.
+    Python numbers are digested as the arrays NumPy makes of them and strings
+    by their UTF-8 bytes. Static (non-leaf) fields are not part of the digest.
+
+    The digest needs concrete bytes. When any leaf is traced it cannot be
+    computed and the result is ``UNKNOWN``, the same "not verifiable here"
+    value the comparison helpers already treat as unverified.
+
+    Args:
+        tree: Any pytree whose leaves are arrays, Python numbers or strings.
+        label: Fact label used in errors.
+
+    Returns:
+        ``tree:<leaf count>:sha256:<hex>``, or ``UNKNOWN`` when a leaf is
+        traced.
+
+    Raises:
+        TypeError: If a leaf is not an array, number or string.
+    """
+    entries, _ = jax.tree_util.tree_flatten_with_path(tree)
+    if any(is_traced(leaf) for _, leaf in entries):
+        return UNKNOWN
+    digest = sha256()
+    for path, leaf in entries:
+        key = jax.tree_util.keystr(path)
+        if isinstance(leaf, str):
+            kind, shape, data = "str", (), leaf.encode()
+        elif isinstance(
+            leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
+        ):
+            array = np.asarray(leaf)
+            kind, shape, data = array.dtype.str, array.shape, array.tobytes()
+        else:
+            raise TypeError(
+                f"unsupported leaf for {label!r} at {key!r}: {type(leaf).__name__}"
+            )
+        digest.update(f"{key}|{kind}|{shape}|{len(data)}|".encode() + data)
+    return f"tree:{len(entries)}:sha256:{digest.hexdigest()}"
+
+
 def _check_label(label: str):
     if not isinstance(label, str) or _LABEL.fullmatch(label) is None:
         raise ValueError(f"invalid stamp label {label!r}")

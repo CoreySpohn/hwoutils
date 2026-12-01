@@ -12,6 +12,12 @@ they record different known values. A missing label or a value recorded as
 proceed. Use `require_stamps` to raise on mismatches and get the unverified labels
 back. The short `display_key` is suitable for messages.
 
+To stamp a whole subtree of a model, such as the star a product froze, use
+`stamp_tree`. It digests each leaf's key path, dtype, shape and bytes, so any
+change of value, dtype, shape or field name changes the stamp. Under a trace the
+bytes do not exist, so it returns `UNKNOWN` and a later comparison reports the
+label as unverified.
+
 A product can also record the model nodes it read during construction. Qualify each
 path with the owner's name. To check whether a write makes the product stale, bind
 those reads to their paths on the model. An owner held outside that model has no
