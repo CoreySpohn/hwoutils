@@ -10,7 +10,7 @@ import numpy as np
 from jax.extend.core import ClosedJaxpr, Jaxpr
 from jax.extend.source_info_util import SourceInfo, summarize
 
-from hwoutils.leaves import canonical
+from hwoutils.leaves import canonical, require_range
 from hwoutils.numerics import roundoff
 from hwoutils.precision import complex_of, require_float64
 
@@ -135,10 +135,9 @@ def precision_pair(
         AssertionError: If the shape, structure, finiteness, or bound check fails.
     """
     require_float64("precision_pair")
-    if not np.isfinite(bound) or bound < 0:
-        raise ValueError("The relative error bound must be finite and nonnegative.")
-    if scale is not None and (not np.isfinite(scale) or scale < 0):
-        raise ValueError("The comparison scale must be finite and nonnegative.")
+    require_range("The relative error bound", bound, 0.0)
+    if scale is not None:
+        require_range("The comparison scale", scale, 0.0)
     reference, structure = jax.tree.flatten_with_path(fn(*args64))
     candidate, candidate_structure = jax.tree.flatten(fn(*_narrow_args(args64)))
     if structure != candidate_structure:

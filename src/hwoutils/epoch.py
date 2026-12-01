@@ -201,6 +201,7 @@ def elapsed_seconds(
     import jax
     import jax.numpy as jnp
 
+    from hwoutils.leaves import is_traced
     from hwoutils.precision import float_dtype, require_float64
 
     if type(origin_d) is not float:
@@ -231,7 +232,7 @@ def elapsed_seconds(
     if isinstance(time_d, jax.Array):
         if time_d.dtype != np.float64:
             _reject_time_dtype(time_d.dtype, origin_d, what)
-        if isinstance(time_d, jax.core.Tracer) or dtype == np.float64:
+        if is_traced(time_d) or dtype == np.float64:
             require_float64(
                 f"Traced epoch subtraction (or pass {what} formed on the host)"
             )

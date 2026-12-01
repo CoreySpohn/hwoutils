@@ -11,7 +11,7 @@ import jax
 import numpy as np
 
 from hwoutils import model_paths
-from hwoutils.leaves import HostGrid
+from hwoutils.leaves import HostGrid, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
@@ -69,9 +69,7 @@ def stamp_value(value: object, *, label: str = "") -> str:
         return f"sha256:{value.hex}"
     if isinstance(value, HostGrid):
         return f"grid:{len(value.values)}:sha256:{value._sha.hex()}"
-    if isinstance(value, (np.ndarray, jax.Array)) and not isinstance(
-        value, jax.core.Tracer
-    ):
+    if isinstance(value, (np.ndarray, jax.Array)) and not is_traced(value):
         array = np.asarray(value)
         digest = sha256(array.tobytes()).hexdigest()
         return f"array:{array.dtype.str}:{array.shape}:sha256:{digest}"

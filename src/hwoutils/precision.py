@@ -266,11 +266,11 @@ def host_build(
         TypeError: If both ``dtype`` and ``ref`` are given.
         ValueError: If narrowing overflows or underflows a finite value.
     """
-    from hwoutils.leaves import is_traced
+    from hwoutils.leaves import is_concrete
 
     if dtype is not None and ref is not None:
         raise TypeError("host_build takes at most one of dtype and ref")
-    if any(is_traced(leaf) for leaf in jax.tree.leaves(args)):
+    if not is_concrete(args):
         raise PrecisionError(
             f"{what} runs once on concrete values; a traced input was given. "
             "Build it before jit, vmap or grad and pass the product in."
@@ -290,8 +290,7 @@ def host_build(
         raise PrecisionError(f"Expected float32 or float64, got {target}.")
     with jax.enable_x64():
         product = build(*args)
-        leaves = jax.tree.leaves(product)
-        if any(is_traced(leaf) for leaf in leaves):
+        if not is_concrete(product):
             raise PrecisionError(
                 f"{what} was called under a trace and produced traced values; "
                 "run it on the host before jit."
