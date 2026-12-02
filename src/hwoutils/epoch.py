@@ -163,18 +163,6 @@ def days_to_seconds(time_d):
     return time_d * d2s
 
 
-def seconds_to_days(time_s):
-    """Convert an offset in seconds to days (works on traced arrays).
-
-    Args:
-        time_s: Offset [s].
-
-    Returns:
-        The offset [d].
-    """
-    return time_s / d2s
-
-
 def elapsed_seconds(
     time_d, *, origin_d: float, reference=None, what: str = "elapsed_seconds"
 ) -> jax.Array:

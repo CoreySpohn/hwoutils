@@ -160,18 +160,6 @@ class TestLengthConversions:
         """1000 nm = 1 um."""
         assert jnp.isclose(conv.nm_to_um(1000.0), 1.0)
 
-    def test_au_m_roundtrip(self):
-        """Verify AU to m conversion is reversible."""
-        assert jnp.isclose(conv.m_to_au(conv.au_to_m(1.0)), 1.0)
-
-    def test_au_to_m_value(self):
-        """1 AU approximately 1.496e11 m."""
-        assert jnp.isclose(conv.au_to_m(1.0), const.AU2m, rtol=1e-6)
-
-    def test_rearth_to_m(self):
-        """1 Earth radius approximately 6.371e6 m."""
-        assert jnp.isclose(conv.Rearth_to_m(1.0), const.Rearth2m, rtol=1e-3)
-
 
 # =============================================================================
 # Angular Conversions
@@ -224,11 +212,6 @@ class TestTimeConversions:
         """1 year = 365.25 days."""
         assert jnp.isclose(conv.years_to_days(jnp.array([1.0]))[0], 365.25)
 
-    def test_decimal_year_to_jd(self):
-        """J2000.0 = 2451545.0 JD."""
-        jd = conv.decimal_year_to_jd(jnp.array([2000.0]))
-        assert jnp.isclose(jd[0], 2451545.0, rtol=1e-3)
-
 
 # =============================================================================
 # Distance Conversions
@@ -260,10 +243,6 @@ class TestMassConversions:
         """1 Msun approximately 1.989e30 kg."""
         assert jnp.isclose(conv.Msun_to_kg(1.0), const.Msun2kg, rtol=1e-3)
 
-    def test_mearth_to_kg(self):
-        """1 Mearth approximately 5.972e24 kg."""
-        assert jnp.isclose(conv.Mearth_to_kg(1.0), const.Mearth2kg, rtol=1e-3)
-
 
 # =============================================================================
 # AB Magnitude <-> Jansky Conversions
@@ -276,11 +255,3 @@ def test_ab_mag_zero_point():
 
     assert abs(float(mag_to_flux_jy(0.0)) - AB_ZERO_POINT_JY) < 1e-9
     assert abs(AB_ZERO_POINT_JY - 3630.7805477010028) < 1e-9
-
-
-def test_ab_mag_jy_round_trip():
-    """flux_jy_to_mag inverts mag_to_flux_jy across a range of magnitudes."""
-    from hwoutils.conversions import flux_jy_to_mag, mag_to_flux_jy
-
-    for m in [0.0, 10.0, 22.0, 30.0]:
-        assert abs(float(flux_jy_to_mag(mag_to_flux_jy(m))) - m) < 1e-12

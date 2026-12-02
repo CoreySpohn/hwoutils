@@ -3,7 +3,6 @@
 import numpy as np
 from astropy import constants as astropy_const
 from astropy import units as u
-from astropy.time import Time
 
 from hwoutils import constants as hwo_const
 from hwoutils import conversions as hwo_conv
@@ -77,21 +76,6 @@ class TestConversionsValidation:
 
         assert np.isclose(hwo_flux, astropy_flux.value, rtol=1e-12)
 
-    def test_decimal_year_to_jd_astropy(self):
-        """Cross-validate decimal year to Julian Date against astropy.time."""
-        year = 2025.5
-
-        # Astropy expects decimal year to be explicitly formatted
-        t = Time(year, format="decimalyear")
-        astropy_jd = t.jd
-
-        # hwoutils conversion
-        hwo_jd = hwo_conv.decimal_year_to_jd(year)
-
-        # We enforce < 0.5 days (12 hours) precision drift
-        # in epoch conversion over thousands of days
-        assert np.isclose(hwo_jd, astropy_jd, atol=0.5)
-
     def test_mag_to_jy(self):
         """Cross-validate AB Magnitude to Jansky."""
         mag = 15.0 * u.ABmag
@@ -100,17 +84,6 @@ class TestConversionsValidation:
         hwo_jy = hwo_conv.mag_per_arcsec2_to_jy_per_arcsec2(15.0)
 
         assert np.isclose(hwo_jy, astropy_jy.value, rtol=1e-12)
-
-    def test_mjy_per_sr_to_jy_per_arcsec2(self):
-        """Cross-validate MJy/sr against Jy/arcsec^2, both directions."""
-        sb = 12.5 * u.MJy / u.sr
-        astropy_val = sb.to(u.Jy / u.arcsec**2).value
-
-        hwo_val = hwo_conv.mjy_per_sr_to_jy_per_arcsec2(12.5)
-        back = hwo_conv.jy_per_arcsec2_to_mjy_per_sr(astropy_val)
-
-        assert np.isclose(hwo_val, astropy_val, rtol=1e-12, atol=0.0)
-        assert np.isclose(back, 12.5, rtol=1e-12, atol=0.0)
 
     def test_mjy_per_sr_to_jy(self):
         """Cross-validate a surface brightness times a pixel solid angle."""

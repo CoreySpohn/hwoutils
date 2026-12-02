@@ -1,8 +1,8 @@
 # Moving from 3.0 to 4.0
 
-hwoutils 4.0 has two breaking changes: `hwoutils.epoch.Epoch` stores a canonical
-split of its Julian date, and `hwoutils.fft.get_pad_info` returns the pad size per
-side rather than a four-tuple.
+hwoutils 4.0 has these breaking changes: `hwoutils.epoch.Epoch` stores a canonical
+split of its Julian date, `hwoutils.fft.get_pad_info` returns the pad size per
+side rather than a four-tuple, and a set of unused conversion helpers is removed.
 
 ## Epoch stores a canonical split
 
@@ -77,6 +77,30 @@ from hwoutils import provenance
 # 4.0:
 provenance.check_stamps(built, current, what="table")
 ```
+
+## Unused conversion helpers are removed
+
+These functions had no caller in the libraries, their documentation or the
+analysis scripts, and each is a one-line product or ratio of constants that is
+clearer written at the call site:
+
+| Removed | Write instead |
+|---|---|
+| `conversions.au_to_m(x)` | `x * constants.AU2m` |
+| `conversions.m_to_au(x)` | `x * constants.m2AU` |
+| `conversions.Rearth_to_m(x)` | `x * constants.Rearth2m` |
+| `conversions.Mearth_to_kg(x)` | `x * constants.Mearth2kg` |
+| `conversions.au_per_yr_to_m_per_s(v)` | `v * constants.AU2m / constants.yr2s` |
+| `conversions.mjy_per_sr_to_jy_per_arcsec2(x)` | `conversions.mjy_per_sr_to_jy(x, solid_angle_sr)` with the solid angle of one square arcsecond |
+| `conversions.jy_per_arcsec2_to_mjy_per_sr(x)` | none; divide by the same solid angle |
+| `conversions.flux_jy_to_mag(f)` | `-2.5 * jnp.log10(f / conversions.AB_ZERO_POINT_JY)` |
+| `conversions.geometric_to_spherical_albedo(a)` | `a / conversions.SPHERICAL_TO_GEOMETRIC_ALBEDO_LAMBERTIAN` |
+| `conversions.jd_to_mjd(t)` | `t - constants.MJD_ZERO_JD` |
+| `conversions.days_in_year(y)` | none; difference two `gregorian_to_jd(y, 1, 1)` values |
+| `conversions.decimal_year_to_jd(y)`, `conversions.jd_to_decimal_year(t)` | none; use `gregorian_to_jd` for the year start and scale by the year length |
+| `epoch.seconds_to_days(s)` | `s / 86400.0` |
+
+Calling a removed name raises `AttributeError`.
 
 ## Rotation about a distant center
 

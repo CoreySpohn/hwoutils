@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 
 from hwoutils import PrecisionError, elapsed_seconds
 from hwoutils.constants import d2s
-from hwoutils.epoch import Epoch, days_to_seconds, seconds_to_days
+from hwoutils.epoch import Epoch, days_to_seconds
 from hwoutils.testing import ulps
 
 _MJD = 2400000.5
@@ -75,7 +75,6 @@ def test_static_metadata_scale_checks_and_unit_changes():
     t_later = 3.0
     assert epoch.days(jd=later.jd(t_later)) == t_later + later.days_between(epoch)
     assert days_to_seconds(0.5) == 43200.0
-    assert seconds_to_days(43200.0) == 0.5
 
 
 def test_equal_instants_are_equal_with_equal_hashes():
