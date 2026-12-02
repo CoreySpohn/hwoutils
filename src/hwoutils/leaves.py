@@ -156,9 +156,8 @@ def _source_dtype(x) -> np.dtype:
     if dtype is not None:
         return np.dtype(dtype)
     # A nested sequence can contain tracers even though it has no dtype itself.
-    leaves = jax.tree.leaves(x)
-    if any(is_traced(leaf) for leaf in leaves):
-        return jnp.result_type(*leaves)
+    if not is_concrete(x):
+        return jnp.result_type(*jax.tree.leaves(x))
     return np.asarray(x).dtype
 
 

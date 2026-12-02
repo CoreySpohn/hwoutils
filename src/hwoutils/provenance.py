@@ -11,7 +11,7 @@ import jax
 import numpy as np
 
 from hwoutils import model_paths
-from hwoutils.leaves import HostGrid, is_traced
+from hwoutils.leaves import HostGrid, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
@@ -104,7 +104,7 @@ def stamp_tree(tree: object, *, label: str = "") -> str:
         TypeError: If a leaf is not an array, number or string.
     """
     entries, _ = jax.tree_util.tree_flatten_with_path(tree)
-    if any(is_traced(leaf) for _, leaf in entries):
+    if not is_concrete(tree):
         return UNKNOWN
     digest = sha256()
     for path, leaf in entries:
