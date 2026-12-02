@@ -51,6 +51,15 @@ an id the source never declared, is stamped `provenance.ABSENT`. `ABSENT` is a
 known value: it matches only `ABSENT` and differs from every other value.
 `UNKNOWN` (what `None` encodes) means "cannot verify here", for traced values
 and products built before stamps. Stamp `ABSENT` explicitly; `None` stays unknown.
+`ABSENT` is a distinct object of its own type: `stamp_value("absent")` is
+`str:absent`, so no ordinary value can pass for "not present".
+
+A stamp is a bitwise digest of what the product was built from. A product that
+is changed after it was built (narrowed to another precision, or any other
+edit of its values) no longer matches its owners, and the check refuses the pair
+rather than guess. Rebuild the product from the changed owners instead of
+narrowing it, and keep the rebuild on the host, outside `jit`, so the stamps are
+known.
 
 ```python
 import warnings
