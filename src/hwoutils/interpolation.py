@@ -20,14 +20,24 @@ def host_knot_coordinates(knots, dtype):
 
     Args:
         knots: Increasing host knots, float64 NumPy array of shape (N,).
-        dtype: Working floating ``numpy.dtype`` of the queries.
+        dtype: Working floating dtype of the queries, anything ``numpy.dtype``
+            accepts (``float32``, ``"float32"``, ``numpy.dtype('float32')``).
 
     Returns:
         Tuple of the working-dtype ``anchor`` array, the ``residual`` array,
         the ``lower`` comparison bounds, the ``upper`` bound of the last
         knot, and a boolean ``exact`` array that is True where the knot is
         representable in ``dtype``.
+
+    Raises:
+        ValueError: If ``dtype`` is not a NumPy floating dtype (``float16``,
+            ``float32`` or ``float64``).
     """
+    dtype = np.dtype(dtype)
+    if dtype.kind != "f":
+        raise ValueError(
+            f"host_knot_coordinates needs a NumPy floating dtype, got {dtype}."
+        )
     anchor = knots.astype(dtype)
     residual = knots - anchor
     following = np.nextafter(anchor, dtype.type(np.inf))

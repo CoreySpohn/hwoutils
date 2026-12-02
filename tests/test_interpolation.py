@@ -137,7 +137,7 @@ def test_host_knot_split_rebuilds_the_knots(precision):
     assert np.all(np.asarray(lower, np.float64) >= HOST_KNOTS)
 
 
-def test_host_grid_leaves_the_working_dtype_to_the_samples(precision):
+def test_host_grid_leaves_the_working_dtype_to_the_samples():
     """Fails if float64 knots promote a narrower query and table."""
     x = jnp.asarray([450.7, 500.0], dtype=jnp.float32)
     fp = jnp.asarray(HOST_VALUES, dtype=jnp.float32)
@@ -211,3 +211,57 @@ def test_host_grid_refuses_a_mismatched_table():
     """Fails if a sample table of another length is accepted."""
     with pytest.raises(ValueError, match="share shape"):
         interp_linear(1.0, HostGrid(HOST_KNOTS), jnp.zeros(3))
+
+
+@pytest.mark.parametrize("last_knot", [520.3, 450.7], ids=["rounds-down", "rounds-up"])
+def test_host_grid_places_the_upper_support_edge_on_the_float64_knot(
+    precision, last_knot
+):
+    """Fails if a query is read as inside or outside the table on the wrong side.
+
+    The last knot rounds down in float32 for ``520.3`` and up for ``450.7``
+    (float64 knots are their own anchors). The queries are the working-dtype
+    values one step below, at and one step above the rounded knot; a query is
+    inside exactly when it does not exceed the float64 knot, and the right
+    fill is zero.
+    """
+    knot = precision.type(last_knot)
+    if precision == np.float32:
+        assert (float(knot) < last_knot) == (last_knot == 520.3)
+    queries = np.array(
+        [
+            np.nextafter(knot, precision.type(-np.inf)),
+            knot,
+            np.nextafter(knot, precision.type(np.inf)),
+        ],
+        dtype=precision,
+    )
+    out = interp_linear(
+        jnp.asarray(queries),
+        HostGrid([300.0, last_knot]),
+        jnp.asarray([0.5, 1.0], precision),
+        right=0,
+    )
+    inside = queries.astype(np.float64) <= last_knot
+    np.testing.assert_array_equal(np.asarray(out) != 0, inside)
+
+
+def test_host_grid_default_fills_clamp_to_the_end_samples(precision):
+    """Fails if the default fills of a host grid are anything but the end samples."""
+    fp = jnp.asarray(HOST_VALUES, precision)
+    x = jnp.asarray([390.0, 710.0], precision)
+    out = interp_linear(x, HostGrid(HOST_KNOTS), fp)
+    np.testing.assert_array_equal(out, fp[jnp.asarray([0, -1])])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, "float32", np.dtype("float32")])
+def test_host_knot_coordinates_accepts_what_numpy_calls_a_dtype(dtype):
+    """Fails if a dtype class or name is refused where a dtype instance works."""
+    anchor, *_ = host_knot_coordinates(HOST_KNOTS, dtype)
+    assert anchor.dtype == np.float32
+
+
+def test_host_knot_coordinates_names_itself_for_a_non_floating_dtype():
+    """Fails if a dtype that has no floating NumPy form raises an unrelated error."""
+    with pytest.raises(ValueError, match="host_knot_coordinates"):
+        host_knot_coordinates(HOST_KNOTS, np.int32)
