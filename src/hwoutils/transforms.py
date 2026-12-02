@@ -202,6 +202,11 @@ def rotate_image(
             Default is the geometric center ((N-1)/2, (N-1)/2). Specify the FITS
             optical center explicitly when it differs. Nondefault centers may
             require more padding to contain the shifted intermediate image.
+            The translation to the center is reduced modulo the padded period
+            before the phase ramp is formed, which is exact in real arithmetic
+            and more accurate in floating point; for an offset beyond half a
+            period the result differs from an unreduced ramp at roundoff scale
+            (about 1e-5 relative in float32).
 
     Returns:
         Rotated image with the input shape. Angle derivatives are local to the

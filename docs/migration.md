@@ -1,7 +1,8 @@
 # Moving from 3.0 to 4.0
 
-hwoutils 4.0 has one breaking change: `hwoutils.epoch.Epoch` stores a canonical
-split of its Julian date.
+hwoutils 4.0 has two breaking changes: `hwoutils.epoch.Epoch` stores a canonical
+split of its Julian date, and `hwoutils.fft.get_pad_info` returns the pad size per
+side rather than a four-tuple.
 
 ## Epoch stores a canonical split
 
@@ -29,3 +30,33 @@ b = Epoch(2460001.0, -0.25)
 # 3.0: a.jd1 == 2460000.0, a.jd2 == 0.75, and a == b is False
 # 4.0: both store jd1 == 2460001.0 and jd2 == -0.25, and a == b is True
 ```
+
+## get_pad_info returns the pad size
+
+`get_pad_info(image, pad_factor)` returns one integer, the number of padded pixels
+on each side, `int(pad_factor * N)` for an image of height `N`. It used to return
+four values. Code that unpacks it fails with
+`TypeError: cannot unpack non-iterable int`.
+
+What to change: rebuild the other three values from the pad size and the image
+height when you need them.
+
+```python notest
+from hwoutils.fft import get_pad_info
+
+# 3.0: n, n_pad, edge, n_final = get_pad_info(img, 1.5)
+# 4.0:
+n = img.shape[0]
+n_pad = get_pad_info(img, 1.5)
+edge = n_pad + n
+n_final = n + 2 * n_pad
+```
+
+## Rotation about a distant center
+
+`rotate_image(..., center=...)` reduces its translation modulo the padded period
+before forming the phase ramp. The result is the same in exact arithmetic and
+more accurate in floating point, but it is no longer bitwise equal to 3.0 once the
+center lies more than half a padded period from the geometric center (about 1e-5
+relative in float32, 1e-14 in float64). Centers inside half a period, and every
+`fft_shift_x` and `fft_shift_y` call, are unchanged bit for bit.
