@@ -379,7 +379,6 @@ def warn_unverified(
     """
     if not labels:
         return
-    extra = {"skip_file_prefixes": skip_file_prefixes} if skip_file_prefixes else {}
     if stacklevel is None:
         stacklevel = 2 if skip_file_prefixes else 3
     warnings.warn(
@@ -387,7 +386,7 @@ def warn_unverified(
         "product on the host, outside jit, from the owners it is read beside",
         UnverifiedWarning,
         stacklevel=stacklevel,
-        **extra,
+        skip_file_prefixes=skip_file_prefixes,
     )
 
 
