@@ -348,7 +348,13 @@ class UnverifiedWarning(UserWarning):
     """
 
 
-def warn_unverified(labels: tuple[str, ...], *, what: str, stacklevel: int = 3) -> None:
+def warn_unverified(
+    labels: tuple[str, ...],
+    *,
+    what: str,
+    stacklevel: int | None = None,
+    skip_file_prefixes: tuple[str, ...] = (),
+) -> None:
     """Warn that a read used a product with unverified build facts.
 
     A check never warns; a user-facing read calls its check and passes the
@@ -358,16 +364,30 @@ def warn_unverified(labels: tuple[str, ...], *, what: str, stacklevel: int = 3) 
     Args:
         labels: Unverified labels returned by a check. Nothing happens when empty.
         what: Product or operation being read, for the message.
-        stacklevel: Frame to blame; the default points at the caller of the
-            function that called this one.
+        stacklevel: Frame to blame. The default, 3, points at the caller of the
+            function that called this one; with ``skip_file_prefixes`` the
+            default is 2, the first frame outside the named files.
+        skip_file_prefixes: Path prefixes of files whose frames are never
+            blamed, for example ``(os.path.join(os.path.dirname(pkg.__file__), ""),)``.
+            The warning then points at the first frame outside them, whatever
+            the call depth, so a library names itself once instead of counting
+            frames. Python forces ``stacklevel`` to at least 2 when this is
+            given, and the frames are skipped from that level outward, so pass
+            no ``stacklevel`` of your own with it; end each
+            directory prefix with a separator so a sibling directory with the
+            same leading name is not skipped.
     """
     if not labels:
         return
+    extra = {"skip_file_prefixes": skip_file_prefixes} if skip_file_prefixes else {}
+    if stacklevel is None:
+        stacklevel = 2 if skip_file_prefixes else 3
     warnings.warn(
         f"{what} has unverified build stamps: {', '.join(labels)}. Build the "
         "product on the host, outside jit, from the owners it is read beside",
         UnverifiedWarning,
         stacklevel=stacklevel,
+        **extra,
     )
 
 

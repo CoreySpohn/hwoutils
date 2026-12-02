@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 import hashlib
+import os
 import warnings
 from functools import partial
 
@@ -547,6 +548,52 @@ def test_warn_unverified_names_labels_blames_the_caller_and_is_silent_when_empty
     assert seen[0].filename == __file__
     assert issubclass(prov.UnverifiedWarning, UserWarning)
     assert not issubclass(prov.UnverifiedWarning, prov.StampMismatchError)
+
+
+def _deep_read(labels, depth):
+    if depth:
+        return _deep_read(labels, depth - 1)
+    prov.warn_unverified(
+        labels,
+        what="rates",
+        skip_file_prefixes=(os.path.dirname(__file__) + os.sep,),
+    )
+
+
+def test_skip_file_prefixes_blames_the_first_frame_outside_the_named_files():
+    """Fails if the blame depends on call depth, or the message changes.
+
+    Truth: with this file named, the warning cannot point here, so it points at
+    the pytest frame that called the test, at any depth.
+    """
+    with pytest.warns(prov.UnverifiedWarning) as shallow:
+        _deep_read(("layout",), 0)
+    with pytest.warns(prov.UnverifiedWarning) as deep:
+        _deep_read(("layout",), 5)
+    assert shallow[0].filename == deep[0].filename != __file__
+    assert str(shallow[0].message) == str(deep[0].message)
+
+
+class _Warns(eqx.Module):
+    a: int
+
+    def __check_init__(self):
+        prov.warn_unverified(
+            ("layout",),
+            what="rates",
+            skip_file_prefixes=(os.path.dirname(__file__) + os.sep,),
+        )
+
+
+def test_skip_file_prefixes_blames_the_first_outside_frame_not_one_further():
+    """Fails if the default level skips past the first frame outside the named files.
+
+    Truth: an equinox constructor frame sits between this file and the check, and
+    with only this directory named it is the frame the warning must blame.
+    """
+    with pytest.warns(prov.UnverifiedWarning) as seen:
+        _Warns(1)
+    assert os.path.dirname(eqx.__file__) in seen[0].filename
 
 
 def test_unverified_warning_becomes_an_error_under_a_strict_filter():
