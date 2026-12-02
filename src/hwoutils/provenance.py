@@ -18,7 +18,15 @@ from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
-ABSENT = "absent"
+
+
+class _Absent(str):
+    """The type of ``ABSENT``; ``stamp_value`` tells it from an ordinary string."""
+
+    __slots__ = ()
+
+
+ABSENT = _Absent("absent")
 DIGEST_WORDS = 8
 _LABEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 _OWNER = re.compile(r"[A-Za-z_]\w*")
@@ -47,7 +55,9 @@ def stamp_value(value: object, *, label: str = "") -> str:
     Args:
         value: Scalar, digest, host grid, concrete array or tuple of facts.
             Use None for an unknown fact and ``ABSENT`` for a fact the
-            product does not have.
+            product does not have. A plain string, even ``"absent"``, is a
+            value and stamps as ``str:<text>``; only ``ABSENT`` itself stamps
+            as the absent word, which no other input can produce.
         label: Fact label used in errors.
 
     Returns:
@@ -59,8 +69,8 @@ def stamp_value(value: object, *, label: str = "") -> str:
     """
     if value is None:
         return UNKNOWN
-    if isinstance(value, str) and value == ABSENT:
-        return ABSENT
+    if isinstance(value, _Absent):
+        return str(ABSENT)
     if isinstance(value, bool):
         return "bool:true" if value else "bool:false"
     if isinstance(value, (int, np.integer)):
@@ -354,7 +364,8 @@ def warn_unverified(labels: tuple[str, ...], *, what: str, stacklevel: int = 3) 
     if not labels:
         return
     warnings.warn(
-        f"{what} has unverified build stamps: {', '.join(labels)}",
+        f"{what} has unverified build stamps: {', '.join(labels)}. Build the "
+        "product on the host, outside jit, from the owners it is read beside",
         UnverifiedWarning,
         stacklevel=stacklevel,
     )

@@ -540,7 +540,9 @@ def test_warn_unverified_names_labels_blames_the_caller_and_is_silent_when_empty
     with pytest.warns(prov.UnverifiedWarning) as seen:
         _read(("layout", "scene.star"))
     assert (
-        str(seen[0].message) == "rates has unverified build stamps: layout, scene.star"
+        str(seen[0].message)
+        == "rates has unverified build stamps: layout, scene.star. Build the "
+        "product on the host, outside jit, from the owners it is read beside"
     )
     assert seen[0].filename == __file__
     assert issubclass(prov.UnverifiedWarning, UserWarning)
@@ -583,3 +585,18 @@ def test_absent_is_a_known_value():
     assert (
         prov.check_stamp_words(words[:2], words[:2], labels=("a", "b"), what="p") == ()
     )
+
+
+def test_absent_is_not_an_ordinary_string():
+    """A string fact named ``absent`` is a value, never the absent sentinel.
+
+    Truth: only ``ABSENT`` stamps as the absent word; ``stamp_value`` of any
+    plain string is prefixed, so no ordinary input can claim "not present".
+    """
+    assert prov.stamp_value("absent") == "str:absent" != prov.ABSENT
+    assert prov.stamp_value(prov.ABSENT) == prov.ABSENT
+    named = prov.build_stamps(instrument="absent")
+    sentinel = prov.build_stamps(instrument=prov.ABSENT)
+    assert named != sentinel
+    with pytest.raises(prov.StampMismatchError, match="instrument"):
+        prov.check_stamps(named, sentinel, what="p")
