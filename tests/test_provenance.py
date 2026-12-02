@@ -139,7 +139,7 @@ def test_compare_stamps_distinguishes_unverified_from_mismatch():
     )
 
 
-def test_require_stamps_reports_conflicts_and_returns_unverified():
+def test_check_stamps_reports_conflicts_and_returns_unverified():
     """Fails if a mismatch is silent or an unknown fact raises.
 
     Truth: the exact labels and values of a mismatch and an unverified fact.
@@ -147,8 +147,8 @@ def test_require_stamps_reports_conflicts_and_returns_unverified():
     left = (("band", "int:2"), ("source", "unknown"))
     right = (("band", "int:3"), ("source", "str:calibration"))
     with pytest.raises(prov.StampMismatchError, match=r"exposure.*band.*int:2.*int:3"):
-        prov.require_stamps(left, right, what="exposure")
-    assert prov.require_stamps(left, right, what="exposure", labels=("source",)) == (
+        prov.check_stamps(left, right, what="exposure")
+    assert prov.check_stamps(left, right, what="exposure", labels=("source",)) == (
         "source",
     )
 
@@ -473,7 +473,7 @@ def test_stamp_words_are_big_endian_sha256_words_and_unknown_is_zero():
     assert prov.stamp_words(()).shape == (0, prov.DIGEST_WORDS)
 
 
-def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
+def test_check_stamp_words_has_three_outcomes_and_names_the_batch_index():
     """Fails if a mismatch passes, an unknown raises, or the index is lost.
 
     Truth: known equal rows verify, a zero row on either side in any element is
@@ -484,13 +484,13 @@ def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
     mine = prov.stamp_words((("scene.a", "x:1"), ("scene.b", "x:2")))
     other = prov.stamp_words((("scene.a", "x:3"), ("scene.b", "x:2")))
     kw = {"labels": labels, "what": "record"}
-    assert prov.require_stamp_words(mine, mine, **kw) == ()
+    assert prov.check_stamp_words(mine, mine, **kw) == ()
     unknown = prov.stamp_words((("scene.a", "x:1"), ("scene.b", prov.UNKNOWN)))
-    assert prov.require_stamp_words(mine, unknown, **kw) == ("scene.b",)
+    assert prov.check_stamp_words(mine, unknown, **kw) == ("scene.b",)
     stack = np.stack([mine, other])
-    assert prov.require_stamp_words(stack, stack, **kw) == ()
+    assert prov.check_stamp_words(stack, stack, **kw) == ()
     with pytest.raises(prov.StampMismatchError) as caught:
-        prov.require_stamp_words(stack, np.stack([mine, mine]), **kw)
+        prov.check_stamp_words(stack, np.stack([mine, mine]), **kw)
     message = str(caught.value)
     hex_other = "".join(f"{int(w):08x}" for w in other[0])
     hex_mine = "".join(f"{int(w):08x}" for w in mine[0])
@@ -498,28 +498,28 @@ def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
     # a mismatch in one element is not hidden by an unknown in another
     mixed = np.stack([unknown, mine])
     same = np.stack([mine, mine])
-    assert prov.require_stamp_words(same, mixed, **kw) == ("scene.b",)
+    assert prov.check_stamp_words(same, mixed, **kw) == ("scene.b",)
     with pytest.raises(prov.StampMismatchError, match=r"scene\.a"):
-        prov.require_stamp_words(stack, mixed, **kw)
+        prov.check_stamp_words(stack, mixed, **kw)
     seen = []
 
     @jax.jit
     def staged(x):
-        seen.append(prov.require_stamp_words(x, mine, **kw))
+        seen.append(prov.check_stamp_words(x, mine, **kw))
         return x
 
     staged(jnp.asarray(mine))
     assert seen == [labels]
     with pytest.raises(ValueError, match="expected"):
-        prov.require_stamp_words(mine[:1], mine[:1], **kw)
+        prov.check_stamp_words(mine[:1], mine[:1], **kw)
     # two differing labels: the first, in label order, is the one named
     both = prov.stamp_words((("scene.a", "x:9"), ("scene.b", "x:8")))
     with pytest.raises(prov.StampMismatchError, match=r"scene\.a \(") as first:
-        prov.require_stamp_words(both, mine, **kw)
+        prov.check_stamp_words(both, mine, **kw)
     assert "scene.b" not in str(first.value)
 
 
-def test_require_stamp_words_refuses_float_words():
+def test_check_stamp_words_refuses_float_words():
     """Fails if words scaled by float arithmetic are compared or read as unverified.
 
     Truth: a float array has lost the bits of a digest word or, scaled to zero,
@@ -528,6 +528,6 @@ def test_require_stamp_words_refuses_float_words():
     mine = prov.stamp_words((("scene.a", "x:1"),))
     kw = {"labels": ("scene.a",), "what": "record"}
     with pytest.raises(TypeError, match="integer array"):
-        prov.require_stamp_words(mine * 1.0, mine, **kw)
+        prov.check_stamp_words(mine * 1.0, mine, **kw)
     with pytest.raises(TypeError, match="integer array"):
-        prov.require_stamp_words(mine, mine * 0.0, **kw)
+        prov.check_stamp_words(mine, mine * 0.0, **kw)

@@ -365,10 +365,10 @@ def compare_stamps(
     return StampComparison(tuple(matched), tuple(unverified), tuple(mismatched))
 
 
-def require_stamps(
+def check_stamps(
     left: Stamps, right: Stamps, *, what: str, labels: Iterable[str] | None = None
 ) -> tuple[str, ...]:
-    """Require agreement on known facts and return those still unverified.
+    """Raise on a known mismatch of build facts and return those still unverified.
 
     Args:
         left: First collection of build stamps.
@@ -380,7 +380,8 @@ def require_stamps(
         Sorted labels missing or unknown on either side.
 
     Raises:
-        StampMismatchError: If both sides know a fact and its values differ.
+        hwoutils.provenance.StampMismatchError: If both sides know a fact and
+            its values differ.
     """
     result = compare_stamps(left, right, labels=labels)
     if result.mismatched:
@@ -413,10 +414,10 @@ def stamp_words(stamps: Stamps) -> np.ndarray:
     return rows
 
 
-def require_stamp_words(
+def check_stamp_words(
     built, current, *, labels: Iterable[str], what: str
 ) -> tuple[str, ...]:
-    """Require agreement on known digest words and return the unverified labels.
+    """Raise on known digest words that differ and return the unverified labels.
 
     Args:
         built: Words recorded at build time, broadcastable to
@@ -433,9 +434,9 @@ def require_stamp_words(
         TypeError: If a concrete array is not of integer dtype. Words scaled by
             arithmetic would lose bits, or read as unverified when scaled to zero.
         ValueError: If the arrays do not broadcast to ``(..., len(labels), 8)``.
-        StampMismatchError: If a label has known rows that differ, naming the
-            first such row (the first batch element, then the first label), its
-            batch index and both rows in hexadecimal.
+        hwoutils.provenance.StampMismatchError: If a label has known rows that
+            differ, naming the first such row (the first batch element, then
+            the first label), its batch index and both rows in hexadecimal.
     """
     labels = tuple(labels)
     if not is_concrete(built, current):

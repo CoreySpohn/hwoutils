@@ -9,7 +9,7 @@ Compare stamps when assembling products that share a build requirement. A fact
 is matched when both builds record the same known value, and mismatched when
 they record different known values. A missing label or a value recorded as
 `None` is unverified. The caller decides whether it has enough information to
-proceed. Use `require_stamps` to raise on mismatches and get the unverified labels
+proceed. Use `check_stamps` to raise on mismatches and get the unverified labels
 back. The short `display_key` is suitable for messages.
 
 To stamp a whole subtree of a model, such as the star a product froze, use
@@ -33,7 +33,7 @@ its digest words: `stamp_words` returns one row of eight `uint32` words per
 stamp (the SHA-256 of the typed text, big-endian; zeros for `UNKNOWN`), and a
 batch of them stacks to `(N, L, 8)` with the ordinary tree map.
 
-`require_stamp_words(built, current, labels=..., what=...)` compares two such
+`check_stamp_words(built, current, labels=..., what=...)` compares two such
 arrays that broadcast to `(..., L, 8)`. A label is unverified when its row is
 all zeros on either side in any batch element, and every label is unverified
 when either array is traced. The first label whose known rows differ (first
