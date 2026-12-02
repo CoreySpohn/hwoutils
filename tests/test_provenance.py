@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 import hashlib
+import warnings
 from functools import partial
 
 import equinox as eqx
@@ -531,3 +532,36 @@ def test_check_stamp_words_refuses_float_words():
         prov.check_stamp_words(mine * 1.0, mine, **kw)
     with pytest.raises(TypeError, match="integer array"):
         prov.check_stamp_words(mine, mine * 0.0, **kw)
+
+
+def _read(labels):
+    prov.warn_unverified(labels, what="rates")
+
+
+def test_warn_unverified_names_labels_blames_the_caller_and_is_silent_when_empty():
+    """Fails if an empty result warns, or the warning hides the labels or the caller.
+
+    Truth: the exact message, the category and the file the warning points to.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        prov.warn_unverified((), what="rates")
+    with pytest.warns(prov.UnverifiedWarning) as seen:
+        _read(("layout", "scene.star"))
+    assert (
+        str(seen[0].message) == "rates has unverified build stamps: layout, scene.star"
+    )
+    assert seen[0].filename == __file__
+    assert issubclass(prov.UnverifiedWarning, UserWarning)
+    assert not issubclass(prov.UnverifiedWarning, prov.StampMismatchError)
+
+
+def test_unverified_warning_becomes_an_error_under_a_strict_filter():
+    """Fails if the strict run cannot turn the warning into an exception.
+
+    Truth: the filter alone raises, with no keyword.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", prov.UnverifiedWarning)
+        with pytest.raises(prov.UnverifiedWarning, match=r"scene\.star"):
+            _read(("scene.star",))

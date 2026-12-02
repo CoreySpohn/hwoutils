@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 import re
+import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -336,6 +337,36 @@ class StampComparison(NamedTuple):
 
 class StampMismatchError(ValueError):
     """Two builds recorded incompatible values for a known fact."""
+
+
+class UnverifiedWarning(UserWarning):
+    """A product was read although some of its build facts could not be verified.
+
+    Turn it into an error for a strict run with
+    ``warnings.simplefilter("error", hwoutils.provenance.UnverifiedWarning)``.
+    """
+
+
+def warn_unverified(labels: tuple[str, ...], *, what: str, stacklevel: int = 3) -> None:
+    """Warn that a read used a product with unverified build facts.
+
+    A check never warns; a user-facing read calls its check and passes the
+    returned labels here. Call it only when the read's inputs are concrete: a
+    warning under a trace would fire for callers who already checked on the host.
+
+    Args:
+        labels: Unverified labels returned by a check. Nothing happens when empty.
+        what: Product or operation being read, for the message.
+        stacklevel: Frame to blame; the default points at the caller of the
+            function that called this one.
+    """
+    if not labels:
+        return
+    warnings.warn(
+        f"{what} has unverified build stamps: {', '.join(labels)}",
+        UnverifiedWarning,
+        stacklevel=stacklevel,
+    )
 
 
 def compare_stamps(
