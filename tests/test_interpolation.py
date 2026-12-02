@@ -5,7 +5,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from hwoutils.interpolation import interp_linear
+from hwoutils.interpolation import host_knot_coordinates, interp_linear
+from hwoutils.leaves import HostGrid
 from hwoutils.testing import assert_precision_closed, ulps
 
 
@@ -112,3 +113,101 @@ def test_degenerate_interval(precision, singleton):
     result = interp_linear(x, xp, fp)
     assert result.dtype == precision
     np.testing.assert_array_equal(result, [2, 2, 2, 2, 2 if singleton else 6])
+
+
+# Knots that float32 cannot hold: their residuals are nonzero in both signs.
+HOST_KNOTS = np.array([400.1, 450.7, 520.3, 700.123])
+HOST_VALUES = np.array([0.2, 0.8, 0.4, 0.9])
+
+
+def test_host_knot_split_rebuilds_the_knots(precision):
+    """Fails if anchor plus residual does not rebuild the float64 knots.
+
+    The residual is held in the working dtype, so the sum is off by at most
+    that dtype's epsilon times the residual, itself under half an ulp of the
+    knot; that is the bound.
+    """
+    anchor, residual, lower, _, exact = host_knot_coordinates(HOST_KNOTS, precision)
+    rebuilt = np.asarray(anchor, np.float64) + np.asarray(residual, np.float64)
+    bound = np.spacing(precision.type(HOST_KNOTS.max())) * np.finfo(precision).eps
+    np.testing.assert_allclose(rebuilt, HOST_KNOTS, rtol=0, atol=float(bound))
+    assert anchor.dtype == residual.dtype == lower.dtype == precision
+    assert np.all(np.asarray(exact) == (precision == np.float64))
+    # No query below the lower bound of a knot reaches that knot in float64.
+    assert np.all(np.asarray(lower, np.float64) >= HOST_KNOTS)
+
+
+def test_host_grid_leaves_the_working_dtype_to_the_samples(precision):
+    """Fails if float64 knots promote a narrower query and table."""
+    x = jnp.asarray([450.7, 500.0], dtype=jnp.float32)
+    fp = jnp.asarray(HOST_VALUES, dtype=jnp.float32)
+    out = interp_linear(x, HostGrid(HOST_KNOTS), fp, left=0, right=0)
+    assert out.dtype == jnp.float32
+
+
+def test_host_grid_places_the_support_edge_on_the_float64_knot():
+    """Fails if a query below the float64 first knot is read as inside the table.
+
+    ``520.3`` rounds down in float32, so the float32 query equal to the rounded
+    knot lies below the true knot and takes the left fill, while its upper
+    neighbour is inside.
+    """
+    knot = np.float32(520.3)
+    assert float(knot) < 520.3
+    grid = HostGrid([520.3, 600.0])
+    x = jnp.asarray([knot, np.nextafter(knot, np.float32(np.inf))], jnp.float32)
+    out = interp_linear(x, grid, jnp.asarray([0.5, 0.7], jnp.float32), left=0, right=0)
+    assert float(out[0]) == 0.0
+    assert float(out[1]) > 0.0
+
+
+def test_host_grid_reads_offsets_from_the_float64_knots(precision):
+    """Fails if the value strays from a float64 read of the same table.
+
+    Queries are the working-dtype values; the reference interpolates them in
+    float64 against the float64 knots. Bound: 8 ulps of the largest value
+    (rounding of the offset, the width ratio and the sum).
+    """
+    x = np.linspace(401.0, 699.0, 57).astype(precision)
+    out = interp_linear(
+        jnp.asarray(x), HostGrid(HOST_KNOTS), jnp.asarray(HOST_VALUES, precision)
+    )
+    reference = np.interp(x.astype(np.float64), HOST_KNOTS, HOST_VALUES)
+    peak = np.asarray(HOST_VALUES.max(), precision)
+    np.testing.assert_allclose(out, reference, rtol=0, atol=float(ulps(8, peak)))
+
+
+def test_host_grid_matches_the_array_path_on_exact_knots(precision):
+    """Fails if exactly representable knots read differently as a host grid.
+
+    The two paths share the formula; the bound is two roundings of the largest
+    value for differences in the compiled form.
+    """
+    xp = np.array([400.0, 600.0, 800.0])
+    fp = jnp.asarray([0.2, 0.8, 0.4], precision)
+    x = jnp.asarray(np.linspace(380.0, 820.0, 45), precision)
+    host = interp_linear(x, HostGrid(xp), fp, left=-1.0, right=2.0)
+    plain = interp_linear(x, jnp.asarray(xp, precision), fp, left=-1.0, right=2.0)
+    assert host.dtype == plain.dtype
+    assert jnp.all(jnp.abs(host - plain) <= ulps(2, jnp.asarray(2.0, precision)))
+
+
+def test_host_grid_extrapolates_and_has_finite_gradients(precision):
+    """Fails if extrapolation is zeroed or the gradient is not finite."""
+    grid = HostGrid(HOST_KNOTS)
+    fp = jnp.asarray(HOST_VALUES, precision)
+    x = jnp.asarray([390.0, 500.0, 710.0], precision)
+    out = interp_linear(x, grid, fp, left="extrapolate", right="extrapolate")
+    slope = (HOST_VALUES[1] - HOST_VALUES[0]) / (HOST_KNOTS[1] - HOST_KNOTS[0])
+    np.testing.assert_allclose(float(out[0]), HOST_VALUES[0] - 10.1 * slope, rtol=1e-4)
+    dx, df = jax.grad(
+        lambda q, f: interp_linear(q, grid, f, left=0, right=0).sum(), (0, 1)
+    )(x, fp)
+    assert np.all(np.isfinite(dx)) and np.all(np.isfinite(df))
+    assert float(dx[0]) == 0.0 and float(dx[2]) == 0.0
+
+
+def test_host_grid_refuses_a_mismatched_table():
+    """Fails if a sample table of another length is accepted."""
+    with pytest.raises(ValueError, match="share shape"):
+        interp_linear(1.0, HostGrid(HOST_KNOTS), jnp.zeros(3))
