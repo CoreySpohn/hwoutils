@@ -512,6 +512,11 @@ def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
     assert seen == [labels]
     with pytest.raises(ValueError, match="expected"):
         prov.require_stamp_words(mine[:1], mine[:1], **kw)
+    # two differing labels: the first, in label order, is the one named
+    both = prov.stamp_words((("scene.a", "x:9"), ("scene.b", "x:8")))
+    with pytest.raises(prov.StampMismatchError, match=r"scene\.a \(") as first:
+        prov.require_stamp_words(both, mine, **kw)
+    assert "scene.b" not in str(first.value)
 
 
 def test_require_stamp_words_refuses_float_words():
