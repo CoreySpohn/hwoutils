@@ -294,6 +294,26 @@ def test_stamp_tree_is_sensitive_to_value_dtype_shape_and_structure():
         prov.stamp_tree({"k": object()}, label="scene")
 
 
+@pytest.mark.parametrize(
+    ("leaf", "reason"),
+    [
+        (2**70, "no fixed-width array form"),
+        (np.array([object()], dtype=object), "no fixed-width array form"),
+        (jax.random.key(0), "typed PRNG key"),
+    ],
+    ids=["huge-int", "object-array", "typed-key"],
+)
+def test_stamp_tree_refuses_leaves_with_no_stable_bytes(leaf, reason):
+    """Fails if a leaf whose bytes are not a value is digested or raises another error.
+
+    Truth: an object array would digest pointer bytes that change between
+    processes, and a typed key has no NumPy form, so both are refused with the
+    unsupported-leaf message naming the label and path.
+    """
+    with pytest.raises(TypeError, match=rf"scene.*'k'.*{reason}"):
+        prov.stamp_tree({"k": leaf}, label="scene")
+
+
 def test_stamp_tree_is_unknown_when_a_leaf_is_traced():
     """Fails if a traced leaf is digested or raises instead of reporting unknown.
 

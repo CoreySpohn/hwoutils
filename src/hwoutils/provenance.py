@@ -102,7 +102,9 @@ def stamp_tree(tree: object, *, label: str = "") -> str:
         traced.
 
     Raises:
-        TypeError: If a leaf is not an array, number or string.
+        TypeError: If a leaf is not an array, number or string, or is an
+            object-dtype array, an integer too large for 64 bits, or a typed
+            PRNG key.
     """
     entries, _ = jax.tree_util.tree_flatten_with_path(tree)
     if not is_concrete(tree):
@@ -115,7 +117,19 @@ def stamp_tree(tree: object, *, label: str = "") -> str:
         elif isinstance(
             leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
         ):
+            if isinstance(leaf, jax.Array) and jax.dtypes.issubdtype(
+                leaf.dtype, jax.dtypes.prng_key
+            ):
+                raise TypeError(
+                    f"unsupported leaf for {label!r} at {key!r}: a typed PRNG key "
+                    "(digest jax.random.key_data(key) instead)"
+                )
             array = np.asarray(leaf)
+            if array.dtype.hasobject:
+                raise TypeError(
+                    f"unsupported leaf for {label!r} at {key!r}: "
+                    f"{type(leaf).__name__} has no fixed-width array form"
+                )
             kind, shape, data = array.dtype.str, array.shape, array.tobytes()
         else:
             raise TypeError(
