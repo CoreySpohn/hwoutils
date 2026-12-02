@@ -94,3 +94,9 @@ bound = provenance.bind_reads(reads, {"scene": "", "sampling": None})
 assert bound == ("star.spectrum",)
 assert provenance.stale_reads(bound, ("star",)) == (("star", "star.spectrum"),)
 ```
+
+### An owner that no read receives
+
+The pair check is owed for each owner that a read receives. Some products are read where one of their owners is never present: a table of count rates built for a telescope and handed to a fit that holds only the planetary system. Nothing there can compare the table with the telescope, so there is no check for that owner and no warning. The product stands in for the absent owner, and pairing it with data is the caller's statement, like any other argument. A builder that knows the absent owner's stamps still records them in `built_at`, so that a caller who does hold the owner can run `check_stamps`.
+
+The exemption is narrow. It is granted for one owner, never for a whole product: an owner that any read of the product receives is stamped and checked as above, even when another owner of the same product is exempt. It never covers an owner whose live values the read combines with the product. An owner must not be removed from a read's arguments to avoid the check.
