@@ -52,6 +52,32 @@ edge = n_pad + n
 n_final = n + 2 * n_pad
 ```
 
+## The stamp checks are named check_*
+
+`hwoutils.provenance.require_stamps` is now `check_stamps`, and
+`require_stamp_words` is now `check_stamp_words`. The arguments and returns are
+unchanged, and no alias remains. Calling the old names raises `AttributeError`.
+
+`hwoutils.provenance.display_key` is removed. It shortened a stamp collection to
+sixteen hex digits for messages and is not a replacement for comparing stamps. Use
+`compare_stamps` or `check_stamps` to see which labels differ.
+
+What to change:
+
+- Rename each call of `require_stamps` and `require_stamp_words`.
+- Replace a message built from `display_key` with the labels from
+  `compare_stamps(...).mismatched`.
+
+The fence shows the old call beside the new one, with no stamps to run it on.
+
+```python notest
+from hwoutils import provenance
+
+# 3.0: provenance.require_stamps(built, current, what="table")
+# 4.0:
+provenance.check_stamps(built, current, what="table")
+```
+
 ## Rotation about a distant center
 
 `rotate_image(..., center=...)` reduces its translation modulo the padded period

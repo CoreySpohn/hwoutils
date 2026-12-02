@@ -37,8 +37,9 @@ batch of them stacks to `(N, L, 8)` with the ordinary tree map.
 arrays that broadcast to `(..., L, 8)`. A label is unverified when its row is
 all zeros on either side in any batch element, and every label is unverified
 when either array is traced. The first label whose known rows differ (first
-batch element, then label order) raises `StampMismatchError` naming it, the batch
-index and both rows in hex. The words must be an integer array; a float array
+batch element, then label order) raises
+`hwoutils.provenance.StampMismatchError` naming it, the batch index and both
+rows in hex. The words must be an integer array; a float array
 raises `TypeError`. The words are an integer leaf: arithmetic on them makes the
 product read as stale, or as unverified where it produces a zero row.
 
