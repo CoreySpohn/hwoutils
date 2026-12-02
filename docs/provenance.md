@@ -46,6 +46,12 @@ product read as stale, or as unverified where it produces a zero row.
 
 A derived product never stores the owner it was built from. It is read product first, beside the live owner, and the pair is checked. Facts shared by a stack are static `built_at` stamps; facts that differ per element are leaves, as values or as digest words. Each product has `check_<product>(product, *owners)`: it runs static facts and shapes, then stamps, then values; it raises `ValueError` or `hwoutils.provenance.StampMismatchError` on a known mismatch and returns the labels it could not verify. A check never warns. A read on concrete inputs passes those labels to `warn_unverified`, which emits `UnverifiedWarning`; under a trace it is silent, so call the check on the host first. Turn the warning into an error for a strict run. `compare_*` never raises, `check_*` raises and returns labels, `require_*` raises or returns nothing.
 
+A fact a product does not have, such as a wavelength on a band-built product or
+an id the source never declared, is stamped `provenance.ABSENT`. `ABSENT` is a
+known value: it matches only `ABSENT` and differs from every other value.
+`UNKNOWN` (what `None` encodes) means "cannot verify here", for traced values
+and products built before stamps. Stamp `ABSENT` explicitly; `None` stays unknown.
+
 ```python
 import warnings
 

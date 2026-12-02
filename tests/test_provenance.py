@@ -556,3 +556,30 @@ def test_unverified_warning_becomes_an_error_under_a_strict_filter():
         warnings.simplefilter("error", prov.UnverifiedWarning)
         with pytest.raises(prov.UnverifiedWarning, match=r"scene\.star"):
             _read(("scene.star",))
+
+
+def test_absent_is_a_known_value():
+    """``ABSENT`` is known: it matches itself, differs from a value, and ``None``
+    stays unknown.
+
+    Truth: a fact the product does not have is not a fact that cannot be
+    verified; the comparison, the check and the digest words all treat it as
+    a value, while UNKNOWN is unverified against anything.
+    """
+    absent = prov.build_stamps(a=prov.ABSENT, b=prov.ABSENT, c=prov.ABSENT, d=None)
+    assert dict(absent)["a"] == prov.ABSENT != prov.UNKNOWN
+    assert dict(absent)["d"] == prov.UNKNOWN
+    other = prov.build_stamps(a=prov.ABSENT, b=1.0, c=None, d=prov.ABSENT)
+    result = prov.compare_stamps(absent, other)
+    assert result.matched == ("a",)
+    assert result.mismatched == (("b", prov.ABSENT, "f64:0x1.0000000000000p+0"),)
+    assert result.unverified == ("c", "d")
+    assert prov.check_stamps(absent, absent, what="p", labels=("a", "b")) == ()
+    with pytest.raises(prov.StampMismatchError, match="b"):
+        prov.check_stamps(absent, other, what="p", labels=("b",))
+    words = prov.stamp_words(absent)
+    assert words[0].any() and not words[3].any()
+    assert (words[0] == words[1]).all()
+    assert (
+        prov.check_stamp_words(words[:2], words[:2], labels=("a", "b"), what="p") == ()
+    )

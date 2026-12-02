@@ -18,6 +18,7 @@ from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
+ABSENT = "absent"
 DIGEST_WORDS = 8
 _LABEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 _OWNER = re.compile(r"[A-Za-z_]\w*")
@@ -45,7 +46,8 @@ def stamp_value(value: object, *, label: str = "") -> str:
 
     Args:
         value: Scalar, digest, host grid, concrete array or tuple of facts.
-            Use None for an unknown fact.
+            Use None for an unknown fact and ``ABSENT`` for a fact the
+            product does not have.
         label: Fact label used in errors.
 
     Returns:
@@ -57,6 +59,8 @@ def stamp_value(value: object, *, label: str = "") -> str:
     """
     if value is None:
         return UNKNOWN
+    if isinstance(value, str) and value == ABSENT:
+        return ABSENT
     if isinstance(value, bool):
         return "bool:true" if value else "bool:false"
     if isinstance(value, (int, np.integer)):
