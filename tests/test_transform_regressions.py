@@ -55,8 +55,9 @@ def test_horizontal_shear_uses_row_distance(n):
 
 def test_padding_reports_actual_odd_size():
     """The frequency grid length must equal the actual padded array length."""
-    _, pad, _, size = get_pad_info(jnp.zeros((31, 31)), 0.5)
-    assert size == 31 + 2 * pad
+    pad = get_pad_info(jnp.zeros((31, 31)), 0.5)
+    assert pad == 15
+    assert 31 + 2 * pad == 61
 
 
 @pytest.mark.parametrize("shape", [(31, 31), (31, 32)])

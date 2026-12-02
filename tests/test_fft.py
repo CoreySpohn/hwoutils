@@ -295,7 +295,8 @@ def test_real_square_matches_base(gaussian_psf, backend, axis):
     # Frozen square-real implementation from 121d2c1, including the JAX clamp.
     xp = np if backend == "numpy" else jnp
     image = xp.asarray(gaussian_psf)
-    _, n_pad, edge, n_final = get_pad_info(image, 1.5)
+    n_pad = get_pad_info(image, 1.5)
+    edge, n_final = n_pad + image.shape[0], 2 * n_pad + image.shape[0]
     padded = xp.pad(image, n_pad, mode="constant")
     spectrum = xp.fft.fft(padded, axis=axis)
     freqs = xp.fft.fftfreq(n_final)
@@ -478,37 +479,19 @@ class TestFloat32VsFloat64:
 
 
 class TestGetPadInfo:
-    """Verify padding dimensions from get_pad_info."""
+    """Verify the padding size from get_pad_info."""
 
     def test_standard_padding(self):
         """Default 1.5x padding on a 10x10 image."""
-        import jax.numpy as jnp
-
-        image = jnp.zeros((10, 10))
-        n_orig, n_pad, img_edge, n_final = get_pad_info(image, 1.5)
-
-        assert n_orig == 10
-        assert n_pad == 15
-        assert img_edge == 25
-        assert n_final == 40
+        assert get_pad_info(np.zeros((10, 10)), 1.5) == 15
 
     def test_real_psf_size(self, gaussian_psf):
         """Padding on a real PSF shape."""
-        n_orig, n_pad, img_edge, n_final = get_pad_info(gaussian_psf, 1.5)
-
-        assert n_orig == gaussian_psf.shape[0]
-        assert n_pad == int(1.5 * n_orig)
-        assert img_edge == n_pad + n_orig
-        assert n_final == 2 * n_pad + n_orig
+        assert get_pad_info(gaussian_psf, 1.5) == int(1.5 * gaussian_psf.shape[0])
 
     def test_different_pad_factors(self):
         """Various pad factors should scale correctly."""
-        import jax.numpy as jnp
-
-        image = jnp.zeros((20, 20))
+        image = np.zeros((20, 20))
 
         for factor in [1.0, 1.5, 2.0, 3.0]:
-            n_orig, n_pad, img_edge, _n_final = get_pad_info(image, factor)
-            assert n_orig == 20
-            assert n_pad == int(factor * 20)
-            assert img_edge == n_pad + n_orig
+            assert get_pad_info(image, factor) == int(factor * 20)

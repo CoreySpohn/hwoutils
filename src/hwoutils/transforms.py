@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 from jax import lax
 
-from hwoutils.fft import fft_shear_setup, fft_shear_x, fft_shear_y
+from hwoutils.fft import _fft_shift_axis, fft_shear_setup, fft_shear_x, fft_shear_y
 from hwoutils.map_coordinates import map_coordinates
 
 
@@ -165,16 +165,8 @@ def _rotate_with_shear(image, rot_deg, pad_factor=0.5, translation=None):
     padded = fft_shear_x(padded, a, fx, dy, pad_factor=0.0)
     if translation is not None:
         # Move the rotation origin without interpolating/cropping the source first.
-        for axis, frequency, shift in (
-            (1, fx, translation[1]),
-            (0, fy, translation[0]),
-        ):
-            spectrum = jnp.fft.fft(padded, axis=axis)
-            padded = jnp.fft.ifft(
-                spectrum * jnp.exp(-2j * jnp.pi * frequency * shift), axis=axis
-            )
-            if not jnp.iscomplexobj(image):
-                padded = padded.real
+        padded = _fft_shift_axis(padded, translation[1], 1, pad_factor=0.0)
+        padded = _fft_shift_axis(padded, translation[0], 0, pad_factor=0.0)
     return padded[pad : pad + n, pad : pad + n]
 
 
