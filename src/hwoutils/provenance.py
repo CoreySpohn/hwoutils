@@ -1,5 +1,7 @@
 """Host-side build facts and owner-relative reads for model products."""
 
+import dataclasses
+import enum
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -11,7 +13,7 @@ import jax
 import numpy as np
 
 from hwoutils import model_paths
-from hwoutils.leaves import HostGrid, is_concrete, is_traced
+from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
@@ -80,14 +82,148 @@ def stamp_value(value: object, *, label: str = "") -> str:
     raise TypeError(f"unsupported build fact for {label!r}: {type(value).__name__}")
 
 
+def _leaf_record(leaf: object, key: str, label: str) -> bytes:
+    """Digest preimage of one leaf: its key path, dtype, shape and bytes."""
+    if isinstance(leaf, str):
+        kind, shape, data = "str", (), leaf.encode()
+    elif isinstance(
+        leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
+    ):
+        if isinstance(leaf, jax.Array) and jax.dtypes.issubdtype(
+            leaf.dtype, jax.dtypes.prng_key
+        ):
+            raise TypeError(
+                f"unsupported leaf for {label!r} at {key!r}: a typed PRNG key "
+                "(digest jax.random.key_data(key) instead)"
+            )
+        array = np.asarray(leaf)
+        if array.dtype.hasobject:
+            raise TypeError(
+                f"unsupported leaf for {label!r} at {key!r}: "
+                f"{type(leaf).__name__} has no fixed-width array form"
+            )
+        kind, shape, data = array.dtype.str, array.shape, array.tobytes()
+    else:
+        raise TypeError(
+            f"unsupported leaf for {label!r} at {key!r}: {type(leaf).__name__}"
+        )
+    return f"{key}|{kind}|{shape}|{len(data)}|".encode() + data
+
+
+def _static_text(value: object, key: str, label: str) -> str:
+    """Encode static (non-leaf) data as canonical text, or refuse it.
+
+    Numbers, strings, tuples, lists, dicts, enums, classes, host tables,
+    concrete arrays, dataclasses and any pytree are encoded by value. Anything
+    else (a function, a bound method, an object whose text includes an address)
+    has no value that survives a new process and raises ``TypeError``.
+    """
+    if value is None:
+        return UNKNOWN
+    if type(value).__name__ == "_Missing":  # Equinox's absent-field sentinel
+        return "missing"
+    if isinstance(value, HostTable):
+        return f"table:{type(value).__name__}:{value._sha.hex()}"
+    if isinstance(value, enum.Enum):
+        cls = type(value)
+        return f"enum:{cls.__module__}.{cls.__qualname__}.{value.name}"
+    if isinstance(value, type):
+        return f"type:{value.__module__}.{value.__qualname__}"
+    if isinstance(value, (list, tuple)):
+        items = ",".join(
+            _static_text(item, f"{key}[{i}]", label) for i, item in enumerate(value)
+        )
+        kind = "list" if isinstance(value, list) else "tuple"
+        return f"{kind}:({items})"
+    if isinstance(value, dict):
+        items = ",".join(
+            f"{_static_text(k, key, label)}={_static_text(v, f'{key}[{k!r}]', label)}"
+            for k, v in value.items()
+        )
+        return f"dict:({items})"
+    if isinstance(value, complex):
+        return f"complex:{value.real.hex()}:{value.imag.hex()}"
+    try:
+        return stamp_value(value, label=label)
+    except TypeError:
+        pass
+    if dataclasses.is_dataclass(value):
+        cls = type(value)
+        fields = ",".join(
+            f"{f.name}={_static_text(getattr(value, f.name), f'{key}.{f.name}', label)}"
+            for f in dataclasses.fields(value)
+        )
+        return f"dataclass:{cls.__module__}.{cls.__qualname__}({fields})"
+    if jax.tree_util.tree_structure(value).node_data() is not None:
+        inner = sha256()
+        _walk(value, key, label, inner)
+        return f"pytree:sha256:{inner.hexdigest()}"
+    raise TypeError(
+        f"unsupported static data for {label!r} at {key!r}: {type(value).__name__} "
+        "has no value that is stable between processes"
+    )
+
+
+def _static_records(node: object, aux: object, key: str, label: str) -> bytes:
+    """Digest preimage of the static data a pytree node carries in its treedef."""
+    cls = type(node)
+    if node is None or isinstance(node, (list, dict, tuple)) or aux is None:
+        return b""
+    if isinstance(aux, tuple) and len(aux) == 1 and type(aux[0]).__name__ == "_Missing":
+        return b""  # an Equinox module with no static fields or wrapper
+    names = ()
+    if dataclasses.is_dataclass(cls) and isinstance(aux, tuple):
+        names = tuple(
+            f.name for f in dataclasses.fields(cls) if f.metadata.get("static")
+        )
+    if isinstance(aux, tuple) and len(aux) == len(names) + 1:
+        parts = {
+            "": aux[0],
+            **{f".{n}": v for n, v in zip(names, aux[1:], strict=True)},
+        }
+    else:
+        parts = {"": aux}
+    out = b""
+    for suffix, value in parts.items():
+        text = _static_text(value, f"{key}{suffix}", label)
+        if suffix == "" and text == "missing":
+            continue
+        out += f"{key}{suffix}|static|{len(text)}|".encode() + text.encode()
+    return out
+
+
+def _walk(node: object, key: str, label: str, digest) -> None:
+    children, treedef = jax.tree_util.tree_flatten_with_path(
+        node, is_leaf=lambda x: x is not node
+    )
+    data = treedef.node_data()
+    if data is None:
+        digest.update(_leaf_record(node, key, label))
+        return
+    digest.update(_static_records(node, data[1], key, label))
+    for path, child in children:
+        child_key = key + jax.tree_util.keystr(path)
+        if child is not None:
+            _walk(child, child_key, label, digest)
+
+
 def stamp_tree(tree: object, *, label: str = "") -> str:
-    """Digest every leaf of a pytree as one typed build fact.
+    """Digest every leaf and the static data of a pytree as one typed build fact.
 
     Each leaf contributes its key path, dtype, shape and raw bytes, so the
     digest changes with any leaf value (bitwise, ``-0.0`` and NaN payloads
     included), dtype or shape, and with the tree's field names and leaf order.
     Python numbers are digested as the arrays NumPy makes of them and strings
-    by their UTF-8 bytes. Static (non-leaf) fields are not part of the digest.
+    by their UTF-8 bytes.
+
+    Static (non-leaf) data is covered too, because it is part of what the tree
+    means: a node that carries static data in its treedef, such as an Equinox
+    module's ``static=True`` fields or a ``register_static`` object, adds its
+    key path, its type and each static value, named by field where the node is
+    a dataclass. Numbers, strings, enums, classes, tuples, lists, dicts, host
+    tables, concrete arrays, dataclasses and nested pytrees are encoded by
+    value. A tree whose nodes carry no static data (dicts, tuples, lists,
+    modules without static fields) digests as before.
 
     The digest needs concrete bytes. When any leaf is traced it cannot be
     computed and the result is ``UNKNOWN``, the same "not verifiable here"
@@ -104,39 +240,14 @@ def stamp_tree(tree: object, *, label: str = "") -> str:
     Raises:
         TypeError: If a leaf is not an array, number or string, or is an
             object-dtype array, an integer too large for 64 bits, or a typed
-            PRNG key.
+            PRNG key; or if static data is a function, a bound method or any
+            object without a value that is stable between processes.
     """
-    entries, _ = jax.tree_util.tree_flatten_with_path(tree)
     if not is_concrete(tree):
         return UNKNOWN
     digest = sha256()
-    for path, leaf in entries:
-        key = jax.tree_util.keystr(path)
-        if isinstance(leaf, str):
-            kind, shape, data = "str", (), leaf.encode()
-        elif isinstance(
-            leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
-        ):
-            if isinstance(leaf, jax.Array) and jax.dtypes.issubdtype(
-                leaf.dtype, jax.dtypes.prng_key
-            ):
-                raise TypeError(
-                    f"unsupported leaf for {label!r} at {key!r}: a typed PRNG key "
-                    "(digest jax.random.key_data(key) instead)"
-                )
-            array = np.asarray(leaf)
-            if array.dtype.hasobject:
-                raise TypeError(
-                    f"unsupported leaf for {label!r} at {key!r}: "
-                    f"{type(leaf).__name__} has no fixed-width array form"
-                )
-            kind, shape, data = array.dtype.str, array.shape, array.tobytes()
-        else:
-            raise TypeError(
-                f"unsupported leaf for {label!r} at {key!r}: {type(leaf).__name__}"
-            )
-        digest.update(f"{key}|{kind}|{shape}|{len(data)}|".encode() + data)
-    return f"tree:{len(entries)}:sha256:{digest.hexdigest()}"
+    _walk(tree, "", label, digest)
+    return f"tree:{len(jax.tree_util.tree_leaves(tree))}:sha256:{digest.hexdigest()}"
 
 
 def _check_label(label: str):

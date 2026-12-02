@@ -1,5 +1,7 @@
 """Contract tests for build stamps and owner-relative reads."""
 
+import dataclasses
+import enum
 import hashlib
 from functools import partial
 
@@ -10,7 +12,7 @@ import numpy as np
 import pytest
 
 from hwoutils import provenance as prov
-from hwoutils.leaves import HostGrid
+from hwoutils.leaves import HostGrid, HostTable
 
 
 def test_stamp_value_table():
@@ -248,6 +250,127 @@ def _tree_digest_by_hand(entries):
     return f"tree:{len(entries)}:sha256:{digest.hexdigest()}"
 
 
+class _Mode(enum.Enum):
+    FAST = 1
+    SLOW = 2
+
+
+@dataclasses.dataclass(frozen=True)
+class _Band:
+    low: float
+    high: float
+
+
+@jax.tree_util.register_static
+@dataclasses.dataclass(frozen=True)
+class _Geometry:
+    shape: tuple
+    band: _Band
+
+
+class _WithStatic(eqx.Module):
+    x: jax.Array
+    mode: _Mode = eqx.field(static=True, default=_Mode.FAST)
+    band: _Band = eqx.field(static=True, default=_Band(1.0, 2.0))
+    knots: HostTable = eqx.field(static=True, default=HostTable([1.0, 2.0]))
+    geometry: _Geometry = eqx.field(default=_Geometry((2, 3), _Band(0.0, 1.0)))
+    note: object = eqx.field(static=True, default=None)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"mode": _Mode.SLOW},
+        {"band": _Band(1.0, 2.5)},
+        {"knots": HostTable([1.0, 2.0000000001])},
+        {"geometry": _Geometry((2, 3), _Band(0.0, 2.0))},
+        {"geometry": _Geometry((3, 3), _Band(0.0, 1.0))},
+        {"note": ("a", 1, None)},
+    ],
+    ids=[
+        "enum",
+        "dataclass",
+        "host-table",
+        "static-node",
+        "static-node-shape",
+        "tuple",
+    ],
+)
+def test_stamp_tree_sees_static_fields(edit):
+    """Fails if a change of a static field leaves the digest unchanged.
+
+    Truth: every module here has the same leaves; the static field, whatever it
+    holds (an enum, a dataclass, a host table, a registered static object, a
+    tuple), is part of the digest, so each edit gives a different string and the
+    same value rebuilt gives the same one.
+    """
+    base = _WithStatic(jnp.ones(2))
+    changed = dataclasses.replace(base, **edit)
+    assert jax.tree.leaves(changed) == jax.tree.leaves(base) or all(
+        np.array_equal(a, b)
+        for a, b in zip(jax.tree.leaves(changed), jax.tree.leaves(base), strict=True)
+    )
+    assert prov.stamp_tree(changed) != prov.stamp_tree(base)
+    twin = dataclasses.replace(base, **edit)
+    assert prov.stamp_tree(twin) == prov.stamp_tree(changed)
+    assert prov.stamp_tree(changed).startswith("tree:")
+
+
+def test_stamp_tree_of_a_tree_without_static_data_is_the_leaf_digest():
+    """Fails if a module with no static fields digests differently from its leaves.
+
+    Truth: modules, tuples and dicts that carry no static data digest as the
+    hand-built preimage of their leaves, so no existing stamp of such a tree
+    changes.
+    """
+
+    class Plain(eqx.Module):
+        a: jax.Array
+        b: tuple
+
+    a, ones = jnp.arange(3.0), jnp.ones(2)
+    tree = {"p": Plain(a, (ones, None))}
+    expected = _tree_digest_by_hand(
+        [("['p'].a", np.asarray(a)), ("['p'].b[0]", np.asarray(ones))]
+    )
+    assert prov.stamp_tree(tree) == expected
+
+
+@pytest.mark.parametrize(
+    ("static", "kind"),
+    [(lambda v: v, "function"), (object(), "object")],
+    ids=["callable", "object"],
+)
+def test_stamp_tree_refuses_static_data_with_no_stable_value(static, kind):
+    """Fails if a function or an address-based object is digested.
+
+    Truth: a lambda or a bare object has no value that survives a new process,
+    so the digest refuses it with the static-data message naming the label, the
+    node path and the field.
+    """
+    tree = {"k": _WithStatic(jnp.ones(2), note=static)}
+    with pytest.raises(
+        TypeError, match=rf"static data for 'scene' at .*\.note.*: {kind}"
+    ):
+        prov.stamp_tree(tree, label="scene")
+
+
+def test_stamp_tree_is_unknown_under_a_trace_with_static_data():
+    """Fails if a traced leaf of a module with static fields raises or digests.
+
+    Truth: the result is ``UNKNOWN`` whatever the static data holds.
+    """
+    seen = []
+
+    @jax.jit
+    def staged(x):
+        seen.append(prov.stamp_tree(_WithStatic(x, note=lambda: 0)))
+        return x
+
+    staged(jnp.ones(2))
+    assert seen == [prov.UNKNOWN]
+
+
 def test_stamp_tree_matches_an_independent_digest():
     """Fails if the tree digest drops a leaf's key, dtype, shape or bytes.
 
@@ -369,8 +492,9 @@ def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
     with pytest.raises(prov.StampMismatchError) as caught:
         prov.require_stamp_words(stack, np.stack([mine, mine]), **kw)
     message = str(caught.value)
-    assert "scene.a" in message and "(1,)" in message
-    assert message.count("(") >= 2 and f"{int(other[0, 0]):08x}" in message
+    hex_other = "".join(f"{int(w):08x}" for w in other[0])
+    hex_mine = "".join(f"{int(w):08x}" for w in mine[0])
+    assert message.endswith(f"scene.a at batch index (1,) ({hex_other} vs {hex_mine})")
     # a mismatch in one element is not hidden by an unknown in another
     mixed = np.stack([unknown, mine])
     same = np.stack([mine, mine])
