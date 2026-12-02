@@ -308,19 +308,6 @@ def merge_stamps(*stamps: Stamps) -> Stamps:
     return tuple(sorted(merged.items()))
 
 
-def display_key(stamps: Stamps) -> str:
-    """Produce a short identifier for messages and representations.
-
-    Args:
-        stamps: Sorted build stamps.
-
-    Returns:
-        The first 16 hexadecimal digits of the SHA-256 of the stamp text.
-    """
-    text = "\n".join(f"{label}={value}" for label, value in stamps)
-    return sha256(text.encode()).hexdigest()[:16]
-
-
 class StampComparison(NamedTuple):
     """Three-way comparison of build facts, in label order.
 

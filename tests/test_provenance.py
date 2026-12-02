@@ -218,22 +218,13 @@ def test_stale_reads_matches_only_whole_nodes():
     )
 
 
-def test_display_key_is_only_for_display(monkeypatch):
-    """Fails if the key is too short, ignores facts, or decides equality.
+def test_compare_stamps_names_the_changed_fact_with_both_values():
+    """Fails if a changed fact is not named or an unchanged one is reported.
 
-    Truth: SHA-256 of the exact canonical text and a simulated key collision.
+    Truth: the exact matched and mismatched triples.
     """
     left = prov.build_stamps(a=1, b=3)
     changed_a = prov.build_stamps(a=2, b=3)
-    changed_b = prov.build_stamps(a=1, b=4)
-    assert (
-        prov.display_key(left) == hashlib.sha256(b"a=int:1\nb=int:3").hexdigest()[:16]
-    )
-    assert (
-        len({prov.display_key(stamps) for stamps in (left, changed_a, changed_b)}) == 3
-    )
-    monkeypatch.setattr(prov, "display_key", lambda _: "0" * 16)
-    assert prov.display_key(left) == prov.display_key(changed_a)
     assert prov.compare_stamps(left, changed_a) == (
         ("b",),
         (),

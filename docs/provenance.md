@@ -10,7 +10,7 @@ is matched when both builds record the same known value, and mismatched when
 they record different known values. A missing label or a value recorded as
 `None` is unverified. The caller decides whether it has enough information to
 proceed. Use `check_stamps` to raise on mismatches and get the unverified labels
-back. The short `display_key` is suitable for messages.
+back.
 
 To stamp a whole subtree of a model, such as the star a product froze, use
 `stamp_tree`. It digests each leaf's key path, dtype, shape and bytes, so any
