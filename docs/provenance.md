@@ -42,6 +42,23 @@ index and both rows in hex. The words must be an integer array; a float array
 raises `TypeError`. The words are an integer leaf: arithmetic on them makes the
 product read as stale, or as unverified where it produces a zero row.
 
+## Reading a product beside its owner
+
+A derived product never stores the owner it was built from. It is read product first, beside the live owner, and the pair is checked. Facts shared by a stack are static `built_at` stamps; facts that differ per element are leaves, as values or as digest words. Each product has `check_<product>(product, *owners)`: it runs static facts and shapes, then stamps, then values; it raises `ValueError` or `hwoutils.provenance.StampMismatchError` on a known mismatch and returns the labels it could not verify. A check never warns. A read on concrete inputs passes those labels to `warn_unverified`, which emits `UnverifiedWarning`; under a trace it is silent, so call the check on the host first. Turn the warning into an error for a strict run. `compare_*` never raises, `check_*` raises and returns labels, `require_*` raises or returns nothing.
+
+```python
+import warnings
+
+from hwoutils import provenance
+
+with warnings.catch_warnings():
+    warnings.simplefilter("error", provenance.UnverifiedWarning)
+    try:
+        provenance.warn_unverified(("scene.star",), what="rates")
+    except provenance.UnverifiedWarning as warning:
+        assert "scene.star" in str(warning)
+```
+
 A product can also record the model nodes it read during construction. Qualify each
 path with the owner's name. To check whether a write makes the product stale, bind
 those reads to their paths on the model. An owner held outside that model has no
