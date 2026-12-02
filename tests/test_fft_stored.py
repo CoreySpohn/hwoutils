@@ -20,6 +20,10 @@ in ulps of the stored peak (``hwoutils.testing.ulps(1, peak)``):
 - float32: 5.06 peak ulps (``rot/15/0.0``), so ``PeakUlps(21)``. The NumPy shifts
   keep float64 storage in this lane and differed by 1.7e-9 of the peak, so they
   take ``PeakRtol(7e-9)``.
+- ``rot/16/far_center`` in float64: the stored values (from the Mac) differ on
+  Linux by 3.952e-14, 38.4 peak ulps, because the phase ramp of a shift about
+  three periods out amplifies the last-bit differences of the FFT. Four times
+  that is ``PeakUlps(155)``. Its float32 key stayed within the lane bound.
 - The ``even/wrap`` keys shift the image out of the frame, so the stored array is
   roundoff (peak 3e-6 in float32, 5e-15 in float64) and a bound set by that peak
   would mean nothing. They take ulps of the input scale instead (``InputUlps``):
@@ -44,6 +48,8 @@ REGEN = "HWOUTILS_FFT_REGEN"
 INPUT_SCALE = 4.0  # image values lie in about [-2, 4]
 # tol: algorithm, 4x the largest Linux difference in peak ulps (4.61, 5.06)
 PEAK_ULPS = {"float64": 19, "float32": 21}
+# tol: algorithm, 4x the Linux difference of rot/16/far_center in peak ulps (38.4)
+FAR_CENTER_ULPS = {"float64": 155, "float32": PEAK_ULPS["float32"]}
 # tol: algorithm, 4x the largest Linux difference in input-scale ulps (1.5, 1.0)
 INPUT_ULPS = {"float64": 6, "float32": 4}
 # tol: algorithm, 4x the largest Linux relative difference (1.7e-9), NumPy keys
@@ -72,6 +78,8 @@ def _bounds(lane):
             return InputUlps(INPUT_ULPS[lane])
         if key.startswith("np/") and NUMPY_RTOL[lane] is not None:
             return PeakRtol(NUMPY_RTOL[lane])
+        if key == "rot/16/far_center":
+            return PeakUlps(FAR_CENTER_ULPS[lane])
         return PeakUlps(PEAK_ULPS[lane])
 
     return bound
