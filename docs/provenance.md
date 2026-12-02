@@ -18,6 +18,24 @@ change of value, dtype, shape or field name changes the stamp. Under a trace the
 bytes do not exist, so it returns `UNKNOWN` and a later comparison reports the
 label as unverified.
 
+## Facts that vary along a batch axis
+
+Static stamps must be equal across a stack, so they hold only what every
+element shares: hardware, layout, sampling, the producer. A fact that differs
+between the elements is a leaf instead. When the reader needs the value and it
+is small, the leaf is the value. When the value is only compared, the leaf is
+its digest words: `stamp_words` returns one row of eight `uint32` words per
+stamp (the SHA-256 of the typed text, big-endian; zeros for `UNKNOWN`), and a
+batch of them stacks to `(N, L, 8)` with the ordinary tree map.
+
+`require_stamp_words(built, current, labels=..., what=...)` compares two such
+arrays that broadcast to `(..., L, 8)`. A label is unverified when its row is
+all zeros on either side in any batch element, and every label is unverified
+when either array is traced. A label whose known rows differ raises
+`StampMismatchError` naming the label, the batch index and both rows in hex.
+The words are an integer leaf: arithmetic on them makes the product read as
+stale.
+
 A product can also record the model nodes it read during construction. Qualify each
 path with the owner's name. To check whether a write makes the product stale, bind
 those reads to their paths on the model. An owner held outside that model has no

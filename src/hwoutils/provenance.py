@@ -15,6 +15,7 @@ from hwoutils.leaves import HostGrid, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
+DIGEST_WORDS = 8
 _LABEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 _OWNER = re.compile(r"[A-Za-z_]\w*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -263,6 +264,72 @@ def require_stamps(
         )
         raise StampMismatchError(f"{what} has incompatible build stamps: {details}")
     return result.unverified
+
+
+def stamp_words(stamps: Stamps) -> np.ndarray:
+    """Read each stamp as the words of its SHA-256, for a leaf that varies by batch.
+
+    A fact shared by a whole stack stays a static stamp. A fact that differs
+    along a batch axis and is only ever compared is carried as these words
+    instead, so each batch element names its own value.
+
+    Args:
+        stamps: Build stamps, in the order the rows are wanted.
+
+    Returns:
+        A ``(len(stamps), DIGEST_WORDS)`` ``uint32`` array. A row is the
+        SHA-256 of the stamp's typed text read as big-endian words, and zeros
+        for ``UNKNOWN``. ``uint32`` keeps the leaf valid without x64.
+    """
+    rows = np.zeros((len(stamps), DIGEST_WORDS), dtype=np.uint32)
+    for i, (_, value) in enumerate(stamps):
+        if value != UNKNOWN:
+            rows[i] = np.frombuffer(sha256(value.encode()).digest(), dtype=">u4")
+    return rows
+
+
+def require_stamp_words(
+    built, current, *, labels: Iterable[str], what: str
+) -> tuple[str, ...]:
+    """Require agreement on known digest words and return the unverified labels.
+
+    Args:
+        built: Words recorded at build time, broadcastable to
+            ``(..., len(labels), DIGEST_WORDS)``.
+        current: Words of the present value, same shape rule.
+        labels: One label per row, in row order.
+        what: Product or operation being checked, for error messages.
+
+    Returns:
+        The labels, in the order given, whose row is all zeros on either side
+        in any batch element; every label when either array is traced.
+
+    Raises:
+        StampMismatchError: If a label has known rows that differ, naming the
+            label, the batch index and both rows in hexadecimal.
+    """
+    labels = tuple(labels)
+    if not is_concrete(built, current):
+        return labels
+    a, b = np.broadcast_arrays(np.asarray(built), np.asarray(current))
+    if a.ndim < 2 or a.shape[-2:] != (len(labels), DIGEST_WORDS):
+        raise ValueError(
+            f"{what} digest words have shape {a.shape}; expected "
+            f"(..., {len(labels)}, {DIGEST_WORDS})"
+        )
+    unknown = ~a.any(axis=-1) | ~b.any(axis=-1)
+    differ = (a != b).any(axis=-1) & ~unknown
+    for index in np.argwhere(differ):
+        *batch, row = (int(i) for i in index)
+        hex_a = "".join(f"{int(w):08x}" for w in a[(*batch, row)])
+        hex_b = "".join(f"{int(w):08x}" for w in b[(*batch, row)])
+        where = f" at batch index {tuple(batch)}" if batch else ""
+        raise StampMismatchError(
+            f"{what} has incompatible build stamps: {labels[row]}{where} "
+            f"({hex_a} vs {hex_b})"
+        )
+    stale = unknown.reshape(-1, len(labels)).any(axis=0)
+    return tuple(label for label, flag in zip(labels, stale, strict=True) if flag)
 
 
 def qualify(owner: str, reads: Iterable[str]) -> tuple[str, ...]:

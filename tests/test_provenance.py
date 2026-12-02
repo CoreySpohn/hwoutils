@@ -312,3 +312,59 @@ def test_stamp_tree_is_unknown_when_a_leaf_is_traced():
     known = prov.stamp_tree({"x": np.ones(2)})
     result = prov.compare_stamps((("t", known),), (("t", prov.UNKNOWN),))
     assert result.unverified == ("t",)
+
+
+def test_stamp_words_are_big_endian_sha256_words_and_unknown_is_zero():
+    """Fails if the words are not the big-endian reading of the SHA-256 digest.
+
+    Truth: row i is ``sha256(value.encode())`` read as eight big-endian
+    unsigned 32-bit words; ``UNKNOWN`` is a row of zeros.
+    """
+    stamps = (("a", "int:1"), ("b", prov.UNKNOWN))
+    words = prov.stamp_words(stamps)
+    assert words.shape == (2, prov.DIGEST_WORDS) and words.dtype == np.uint32
+    digest = hashlib.sha256(b"int:1").digest()
+    expected = [int.from_bytes(digest[4 * i : 4 * i + 4], "big") for i in range(8)]
+    assert words[0].tolist() == expected
+    assert not words[1].any()
+    assert prov.stamp_words(()).shape == (0, prov.DIGEST_WORDS)
+
+
+def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
+    """Fails if a mismatch passes, an unknown raises, or the index is lost.
+
+    Truth: known equal rows verify, a zero row on either side in any element is
+    unverified, known differing rows raise naming label, index and both rows,
+    and a trace reports every label unverified.
+    """
+    labels = ("scene.a", "scene.b")
+    mine = prov.stamp_words((("scene.a", "x:1"), ("scene.b", "x:2")))
+    other = prov.stamp_words((("scene.a", "x:3"), ("scene.b", "x:2")))
+    kw = {"labels": labels, "what": "record"}
+    assert prov.require_stamp_words(mine, mine, **kw) == ()
+    unknown = prov.stamp_words((("scene.a", "x:1"), ("scene.b", prov.UNKNOWN)))
+    assert prov.require_stamp_words(mine, unknown, **kw) == ("scene.b",)
+    stack = np.stack([mine, other])
+    assert prov.require_stamp_words(stack, stack, **kw) == ()
+    with pytest.raises(prov.StampMismatchError) as caught:
+        prov.require_stamp_words(stack, np.stack([mine, mine]), **kw)
+    message = str(caught.value)
+    assert "scene.a" in message and "(1,)" in message
+    assert message.count("(") >= 2 and f"{int(other[0, 0]):08x}" in message
+    # a mismatch in one element is not hidden by an unknown in another
+    mixed = np.stack([unknown, mine])
+    same = np.stack([mine, mine])
+    assert prov.require_stamp_words(same, mixed, **kw) == ("scene.b",)
+    with pytest.raises(prov.StampMismatchError, match=r"scene\.a"):
+        prov.require_stamp_words(stack, mixed, **kw)
+    seen = []
+
+    @jax.jit
+    def staged(x):
+        seen.append(prov.require_stamp_words(x, mine, **kw))
+        return x
+
+    staged(jnp.asarray(mine))
+    assert seen == [labels]
+    with pytest.raises(ValueError, match="expected"):
+        prov.require_stamp_words(mine[:1], mine[:1], **kw)
