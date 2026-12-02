@@ -430,13 +430,23 @@ def require_stamp_words(
         in any batch element; every label when either array is traced.
 
     Raises:
+        TypeError: If a concrete array is not of integer dtype. Words scaled by
+            arithmetic would lose bits, or read as unverified when scaled to zero.
+        ValueError: If the arrays do not broadcast to ``(..., len(labels), 8)``.
         StampMismatchError: If a label has known rows that differ, naming the
-            label, the batch index and both rows in hexadecimal.
+            first such row (the first batch element, then the first label), its
+            batch index and both rows in hexadecimal.
     """
     labels = tuple(labels)
     if not is_concrete(built, current):
         return labels
-    a, b = np.broadcast_arrays(np.asarray(built), np.asarray(current))
+    a, b = np.asarray(built), np.asarray(current)
+    for words in (a, b):
+        if words.dtype.kind not in "iu":
+            raise TypeError(
+                f"{what} digest words must be an integer array, not {words.dtype}"
+            )
+    a, b = np.broadcast_arrays(a, b)
     if a.ndim < 2 or a.shape[-2:] != (len(labels), DIGEST_WORDS):
         raise ValueError(
             f"{what} digest words have shape {a.shape}; expected "

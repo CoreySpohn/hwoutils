@@ -512,3 +512,17 @@ def test_require_stamp_words_has_three_outcomes_and_names_the_batch_index():
     assert seen == [labels]
     with pytest.raises(ValueError, match="expected"):
         prov.require_stamp_words(mine[:1], mine[:1], **kw)
+
+
+def test_require_stamp_words_refuses_float_words():
+    """Fails if words scaled by float arithmetic are compared or read as unverified.
+
+    Truth: a float array has lost the bits of a digest word or, scaled to zero,
+    would read as unverified; both are refused with ``TypeError``.
+    """
+    mine = prov.stamp_words((("scene.a", "x:1"),))
+    kw = {"labels": ("scene.a",), "what": "record"}
+    with pytest.raises(TypeError, match="integer array"):
+        prov.require_stamp_words(mine * 1.0, mine, **kw)
+    with pytest.raises(TypeError, match="integer array"):
+        prov.require_stamp_words(mine, mine * 0.0, **kw)

@@ -36,10 +36,11 @@ batch of them stacks to `(N, L, 8)` with the ordinary tree map.
 `require_stamp_words(built, current, labels=..., what=...)` compares two such
 arrays that broadcast to `(..., L, 8)`. A label is unverified when its row is
 all zeros on either side in any batch element, and every label is unverified
-when either array is traced. A label whose known rows differ raises
-`StampMismatchError` naming the label, the batch index and both rows in hex.
-The words are an integer leaf: arithmetic on them makes the product read as
-stale.
+when either array is traced. The first label whose known rows differ (first
+batch element, then label order) raises `StampMismatchError` naming it, the batch
+index and both rows in hex. The words must be an integer array; a float array
+raises `TypeError`. The words are an integer leaf: arithmetic on them makes the
+product read as stale, or as unverified where it produces a zero row.
 
 A product can also record the model nodes it read during construction. Qualify each
 path with the owner's name. To check whether a write makes the product stale, bind
