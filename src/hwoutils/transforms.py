@@ -74,12 +74,15 @@ def correlate_separable(
         Correlated image with the same shape and dtype as the input image.
 
     Raises:
-        ValueError: If the image is not two-dimensional, either kernel is
-            not an odd-length vector, or the padding mode is unsupported.
+        ValueError: If the image is not a two-dimensional floating-point
+            array, either kernel is not an odd-length vector, or the padding
+            mode is unsupported.
     """
     image = jnp.asarray(image)
     if image.ndim != 2:
         raise ValueError("image must be two-dimensional")
+    if not jnp.issubdtype(image.dtype, jnp.floating):
+        raise ValueError(f"image must be floating-point, got {image.dtype}")
     kernel_y = jnp.asarray(kernel_y, dtype=image.dtype)
     kernel_x = jnp.asarray(kernel_x, dtype=image.dtype)
     for name, kernel in (("kernel_y", kernel_y), ("kernel_x", kernel_x)):

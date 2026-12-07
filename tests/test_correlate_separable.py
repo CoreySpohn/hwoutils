@@ -140,3 +140,10 @@ def test_jit_and_vmap(precision):
 def test_invalid_arguments(shape, ky, kx, mode, match, precision):
     with pytest.raises(ValueError, match=match):
         hwoutils.correlate_separable(np.ones(shape, dtype=precision), ky, kx, mode=mode)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.bool_])
+def test_non_floating_image_is_refused(dtype):
+    """A float kernel cast to an integer image would truncate to zero."""
+    with pytest.raises(ValueError, match="floating-point"):
+        hwoutils.correlate_separable(np.ones((3, 4), dtype=dtype), [0.5], [0.5])
