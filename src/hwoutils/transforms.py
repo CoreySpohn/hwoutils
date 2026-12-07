@@ -1,6 +1,6 @@
 """Image transformation utilities.
 
-Area-scaled interpolation and Fourier rotation.
+Area-scaled interpolation, separable correlation, and Fourier rotation.
 JAX derivatives describe the chosen reconstruction and its piecewise boundaries.
 """
 
@@ -32,6 +32,65 @@ def ccw_rotation_matrix(rotation_deg: float) -> jax.Array:
             [sin_theta, cos_theta],
         ]
     )
+
+
+def _correlate_rows(rows: jax.Array, kernel: jax.Array, mode: str) -> jax.Array:
+    """Apply a centered kernel to a batch of single-channel rows."""
+    radius = kernel.size // 2
+    if radius == 0:
+        return rows * kernel[0]
+    padded = jnp.pad(rows, ((0, 0), (radius, radius)), mode=mode)
+    result = lax.conv(
+        padded[:, None, :],
+        kernel[None, None, :],
+        (1,),
+        "VALID",
+        precision=lax.Precision.HIGHEST,
+    )
+    return result[:, 0, :]
+
+
+def correlate_separable(
+    image: jax.Array,
+    kernel_y: jax.Array,
+    kernel_x: jax.Array,
+    *,
+    mode: str = "constant",
+) -> jax.Array:
+    """Cross-correlate an image with the outer product of two centered kernels.
+
+    The tap at offset ``(dy, dx)`` weights the input at ``(y + dy, x + dx)``
+    for output pixel ``(y, x)``. Unlike convolution, correlation applies
+    asymmetric kernels without flipping them. A single tap scales the image.
+
+    Args:
+        image: Two-dimensional floating-point image.
+        kernel_y: Odd-length vector of weights along the vertical axis.
+        kernel_x: Odd-length vector of weights along the horizontal axis.
+        mode: Static padding mode for ``jax.numpy.pad``, one of ``constant``
+            (zero padding), ``edge``, ``reflect``, or ``wrap``.
+
+    Returns:
+        Correlated image with the same shape and dtype as the input image.
+
+    Raises:
+        ValueError: If the image is not two-dimensional, either kernel is
+            not an odd-length vector, or the padding mode is unsupported.
+    """
+    image = jnp.asarray(image)
+    if image.ndim != 2:
+        raise ValueError("image must be two-dimensional")
+    kernel_y = jnp.asarray(kernel_y, dtype=image.dtype)
+    kernel_x = jnp.asarray(kernel_x, dtype=image.dtype)
+    for name, kernel in (("kernel_y", kernel_y), ("kernel_x", kernel_x)):
+        if kernel.ndim != 1 or kernel.size % 2 == 0:
+            raise ValueError(f"{name} must be a one-dimensional array of odd length")
+    if mode not in ("constant", "edge", "reflect", "wrap"):
+        raise ValueError(f"Unsupported padding mode: {mode!r}")
+    if image.size == 0:
+        return image
+    rows = _correlate_rows(image, kernel_x, mode)
+    return _correlate_rows(rows.T, kernel_y, mode).T
 
 
 @functools.partial(jax.jit, static_argnames=["order", "mode"])
