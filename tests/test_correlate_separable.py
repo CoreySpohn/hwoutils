@@ -12,11 +12,14 @@ import hwoutils
 def test_matches_scipy(precision):
     rng = np.random.default_rng(42)
     image, ky, kx = (rng.normal(size=s).astype(precision) for s in [(7, 8), 3, 5])
-    expected = correlate2d(image, np.outer(ky, kx), mode="same", boundary="fill")
+    taps = np.outer(ky, kx)
+    expected = correlate2d(image, taps, mode="same", boundary="fill")
+    scale = correlate2d(abs(image), abs(taps), mode="same", boundary="fill")
     actual = hwoutils.correlate_separable(image, ky, kx)
     assert actual.dtype == precision
+    # Two summation orders differ by rounding of the sum of absolute terms.
     rtol = 1e-13 if precision.itemsize == 8 else 1e-5
-    np.testing.assert_allclose(actual, expected, rtol=rtol, atol=0)
+    assert np.all(abs(actual - expected) <= rtol * scale)
 
 
 def _correlation_matrix(shape, ky, kx, mode):
