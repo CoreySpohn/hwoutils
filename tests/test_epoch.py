@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from hwoutils import PrecisionError, elapsed_seconds
 from hwoutils.constants import d2s
 from hwoutils.epoch import Epoch, days_to_seconds
+from hwoutils.precision import precision_of
 from hwoutils.testing import ulps
 
 _MJD = 2400000.5
@@ -272,22 +273,56 @@ def test_elapsed_seconds_zero_origin_precision(precision):
     )
 
 
-def test_elapsed_seconds_reference_ignores_complex_leaves(precision):
+def test_elapsed_seconds_reference_maps_complex_leaves_to_real_precision(precision):
     """Fails if a complex reference leaf turns elapsed seconds complex.
 
-    Truth: exact dtype equality to the real owner, or the active lane when
-    the reference holds no real floating leaf.
+    Truth: exact dtype equality to the real precision of the reference, where a
+    complex leaf counts as its real partner (complex64 as float32), as in
+    ``precision_of``.
     """
     complex_dtype = np.complex64 if precision == np.float32 else np.complex128
-    field = jnp.ones(2, dtype=complex_dtype)
-    explicit = jnp.asarray(1.0, dtype=np.float32)
     for reference, expected in (
-        ({"field": field, "value": explicit}, np.float32),
-        ({"field": field}, precision),
+        ({"field": jnp.ones(2, dtype=complex_dtype)}, precision),
+        (
+            {
+                "field": jnp.ones(2, dtype=np.complex64),
+                "value": jnp.asarray(1.0, dtype=np.float32),
+            },
+            np.float32,
+        ),
     ):
         result = elapsed_seconds(1.0, origin_d=0.0, reference=reference)
         assert result.dtype == expected
         assert not result.weak_type
+
+
+@pytest.mark.float64_only
+def test_elapsed_seconds_complex64_reference_sets_float32(precision):
+    """Fails if a complex64 leaf is dropped instead of supplying float32.
+
+    Truth: in the float64 lane, a reference whose only strong inexact leaf is
+    complex64 gives float32 seconds, the dtype ``precision_of`` reports.
+    """
+    reference = {"field": jnp.ones(2, dtype=np.complex64)}
+    result = elapsed_seconds(1.0, origin_d=0.0, reference=reference)
+    assert precision_of(reference) == np.float32
+    assert result.dtype == np.float32
+    assert not result.weak_type
+
+
+def test_elapsed_seconds_refuses_complex_time_at_zero_origin():
+    """Fails if a complex time is cast or kept complex at a zero origin.
+
+    Truth: ValueError naming time_d, as for a nonzero origin, with or without
+    a reference, on host, device and traced times.
+    """
+    reference = {"value": jnp.asarray(1.0, dtype=np.float32)}
+    for time_d in (1j, np.complex64(1j), jnp.asarray([1j])):
+        for owner in (None, reference):
+            with pytest.raises(ValueError, match="time_d"):
+                elapsed_seconds(time_d, origin_d=0.0, reference=owner)
+    with pytest.raises(ValueError, match="time_d"):
+        jax.jit(partial(elapsed_seconds, origin_d=0.0))(jnp.complex64(1j))
 
 
 @pytest.mark.parametrize(
