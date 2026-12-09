@@ -52,6 +52,8 @@ class Digest:
 def stamp_value(value: object, *, label: str = "") -> str:
     """Encode one concrete build fact as typed text.
 
+    Tuple items are length-prefixed so a string item cannot forge a tuple boundary.
+
     Args:
         value: Scalar, digest, host grid, concrete array or tuple of facts.
             Use None for an unknown fact and ``ABSENT`` for a fact the
@@ -92,8 +94,9 @@ def stamp_value(value: object, *, label: str = "") -> str:
         digest = sha256(array.tobytes()).hexdigest()
         return f"array:{array.dtype.str}:{array.shape}:sha256:{digest}"
     if isinstance(value, tuple):
-        items = ",".join(stamp_value(item, label=label) for item in value)
-        return f"tuple:({items})"
+        items = (stamp_value(item, label=label) for item in value)
+        encoded = ",".join(f"{len(item)}:{item}" for item in items)
+        return f"tuple:({encoded})"
     raise TypeError(f"unsupported build fact for {label!r}: {type(value).__name__}")
 
 
@@ -215,6 +218,10 @@ def _walk(node: object, key: str, label: str, digest) -> None:
     if data is None:
         digest.update(_leaf_record(node, key, label))
         return
+    cls = type(node)
+    if cls not in (dict, list, tuple):
+        name = f"{cls.__module__}.{cls.__qualname__}"
+        digest.update(f"{key}|type|{len(name)}|{name}".encode())
     digest.update(_static_records(node, data[1], key, label))
     for path, child in children:
         child_key = key + jax.tree_util.keystr(path)
@@ -231,14 +238,16 @@ def stamp_tree(tree: object, *, label: str = "") -> str:
     Python numbers are digested as the arrays NumPy makes of them and strings
     by their UTF-8 bytes.
 
-    Static (non-leaf) data is covered too, because it is part of what the tree
-    means: a node that carries static data in its treedef, such as an Equinox
-    module's ``static=True`` fields or a ``register_static`` object, adds its
-    key path, its type and each static value, named by field where the node is
-    a dataclass. Numbers, strings, enums, classes, tuples, lists, dicts, host
-    tables, concrete arrays, dataclasses and nested pytrees are encoded by
-    value. A tree whose nodes carry no static data (dicts, tuples, lists,
-    modules without static fields) digests as before.
+    Each non-leaf node other than a plain dict, list or tuple contributes its
+    key path and its type's module and qualified name. Nodes of two classes
+    with equal fields digest differently. Plain dicts, lists and tuples digest
+    as before.
+
+    A node that carries static data in its treedef, such as an Equinox module
+    with ``static=True`` fields or a ``register_static`` object, also adds each
+    static value at the node's key path, named by field where the node is a
+    dataclass. Numbers, strings, enums, classes, tuples, lists, dicts, host
+    tables, concrete arrays, dataclasses and nested pytrees are encoded by value.
 
     The digest needs concrete bytes. When any leaf is traced it cannot be
     computed and the result is ``UNKNOWN``, the same "not verifiable here"
