@@ -784,6 +784,29 @@ def test_require_range_inclusive_bounds():
         require_range("p", [0.5, -0.5], 0.0, 1.0)
 
 
+@pytest.mark.parametrize("as_module", [False, True], ids=["dict", "module"])
+def test_require_range_checks_concrete_pytrees(as_module):
+    """Fails if a concrete pytree is checked as a whole or skips invalid leaves.
+
+    Truth: arrays of different shapes pass when all values are in range. An
+    out-of-range value raises ValueError and a nonnumeric leaf raises TypeError,
+    both naming the argument.
+    """
+
+    class Bounds(eqx.Module):
+        a: np.ndarray
+        b: np.ndarray
+
+    container = Bounds if as_module else dict
+    a = np.array([0.0, 1.0])
+    require_range("scores", container(a=a, b=np.array([[0.5]])), 0.0, 1.0)
+    with pytest.raises(ValueError, match="scores must be finite"):
+        require_range("scores", container(a=a, b=np.array([[1.5]])), 0.0, 1.0)
+    for bad in (None, "0.5"):
+        with pytest.raises(TypeError, match="scores must be a real number"):
+            require_range("scores", container(a=a, b=bad), 0.0, 1.0)
+
+
 def test_require_range_exclusive_bounds():
     require_range("s", 1.0, 0.0, open_low=True)
     require_range("s", 0.5, 0.0, 1.0, open_low=True, open_high=True)
