@@ -171,8 +171,9 @@ def elapsed_seconds(
     Args:
         time_d: Scalar or array of days on the caller's clock.
         origin_d: Origin [d], a Python float fixed during tracing.
-        reference: Optional array or pytree supplying precision for weak times
-            when the origin is zero.
+        reference: Optional array or pytree whose strong floating leaves
+            supply precision for weak times when the origin is zero, complex
+            leaves through their real precision.
         what: Name of the elapsed-seconds input in error messages.
 
     Returns:
@@ -184,7 +185,8 @@ def elapsed_seconds(
         TypeError: If the origin is not a Python float.
         PrecisionError: If a nonzero origin receives a narrow floating time,
             or if a traced subtraction cannot use float64.
-        ValueError: If a nonzero origin receives an unsupported time dtype.
+        ValueError: If a nonzero origin receives an unsupported time dtype,
+            or any origin receives a complex time.
     """
     import jax
     import jax.numpy as jnp
@@ -198,6 +200,10 @@ def elapsed_seconds(
     if origin_d == 0.0:
         if isinstance(time_d, (tuple, list)):
             time_d = jnp.asarray(time_d)
+        given = getattr(time_d, "dtype", None)
+        given = np.dtype(np.result_type(time_d) if given is None else given)
+        if given.kind == "c":
+            _reject_time_dtype(given, origin_d, what)
         dtype = getattr(getattr(time_d, "dtype", None), "type", None)
         if dtype in (np.float32, np.float64) and not getattr(
             time_d, "weak_type", False
@@ -206,8 +212,9 @@ def elapsed_seconds(
         elif reference is None:
             dtype = float_dtype()
         else:
+            # A complex leaf supplies its real partner, as in precision_of.
             leaves = (
-                leaf
+                jnp.finfo(leaf.dtype).dtype
                 for leaf in jax.tree.leaves(reference)
                 if isinstance(leaf, jax.Array)
                 and not getattr(leaf, "weak_type", False)

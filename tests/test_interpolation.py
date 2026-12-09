@@ -53,6 +53,39 @@ def test_jax_compatibility(precision, table_kind, fills):
         assert jnp.all(jnp.abs(actual - reference) <= ulps(2, reference))
 
 
+@pytest.mark.parametrize("sequence", [list, tuple])
+@pytest.mark.parametrize("host_grid", [False, True], ids=["array-grid", "host-grid"])
+def test_interp_linear_accepts_sample_sequences(precision, sequence, host_grid):
+    """Fails if a list or tuple of samples is refused or changes the result.
+
+    Truth: the sequence and the same samples as an array give identical
+    values and dtype on both array and host grids.
+    """
+    x = jnp.asarray([-0.5, 0.5, 1.5], dtype=precision)
+    xp = HostGrid([0.0, 1.0]) if host_grid else jnp.asarray([0.0, 1.0], dtype=precision)
+    fp = sequence([1.0, 2.0])
+    expected = interp_linear(x, xp, jnp.asarray(fp, dtype=precision))
+    actual = interp_linear(x, xp, fp)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("sequence", [list, tuple])
+def test_interp_linear_accepts_knot_sequences(precision, sequence):
+    """Fails if a list or tuple of knots is refused or changes the result.
+
+    Truth: the sequence and the same knots as an array give identical values
+    and dtype for the same queries and samples.
+    """
+    x = jnp.asarray([-0.5, 0.5, 1.5], dtype=precision)
+    xp = sequence([0.0, 1.0])
+    fp = jnp.asarray([1.0, 2.0], dtype=precision)
+    expected = interp_linear(x, jnp.asarray(xp, dtype=precision), fp)
+    actual = interp_linear(x, xp, fp)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize("fill", [None, 0.0])
 def test_table_transpose(table, fill):
     x, xp, fp = table

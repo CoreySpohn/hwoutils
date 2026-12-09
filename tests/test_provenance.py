@@ -5,6 +5,7 @@ import enum
 import hashlib
 import os
 import warnings
+from collections import namedtuple
 from functools import partial
 
 import equinox as eqx
@@ -44,7 +45,7 @@ def test_stamp_value_table():
         ("unknown", "str:unknown"),
         (prov.Digest(digest), f"sha256:{digest}"),
         (grid, f"grid:2:sha256:{grid_sha}"),
-        ((1, (None, "star")), "tuple:(int:1,tuple:(unknown,str:star))"),
+        ((1, (None, "star")), "tuple:(5:int:1,28:tuple:(7:unknown,8:str:star))"),
     )
     for value, expected in table:
         assert prov.stamp_value(value) == expected
@@ -58,6 +59,15 @@ def test_stamp_value_table():
     for value in (digest.upper(), digest[:-1], "g" + digest[1:]):
         with pytest.raises(ValueError, match="hex"):
             prov.Digest(value)
+
+
+def test_stamp_value_distinguishes_tuple_item_boundaries():
+    """Fails if a string can be encoded as multiple tuple items.
+
+    Truth: a tuple containing one string stamps differently from a tuple
+    containing two strings, even when the first string contains a separator.
+    """
+    assert prov.stamp_value(("a,str:b",)) != prov.stamp_value(("a", "b"))
 
 
 def test_array_stamps_cover_bytes_dtype_and_shape():
@@ -233,9 +243,9 @@ def test_compare_stamps_names_the_changed_fact_with_both_values():
     )
 
 
-def _tree_digest_by_hand(entries):
+def _tree_digest_by_hand(entries, prefix=b""):
     """SHA-256 of the documented preimage, built without the helper."""
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(prefix)
     for key, array in entries:
         data = array.tobytes()
         digest.update(f"{key}|{array.dtype.str}|{array.shape}|{len(data)}|".encode())
@@ -309,12 +319,46 @@ def test_stamp_tree_sees_static_fields(edit):
     assert prov.stamp_tree(changed).startswith("tree:")
 
 
-def test_stamp_tree_of_a_tree_without_static_data_is_the_leaf_digest():
-    """Fails if a module with no static fields digests differently from its leaves.
+@pytest.mark.parametrize("static", [False, True], ids=["dynamic", "static"])
+def test_stamp_tree_distinguishes_module_types(static):
+    """Fails if two module classes with equal fields have the same digest.
 
-    Truth: modules, tuples and dicts that carry no static data digest as the
-    hand-built preimage of their leaves, so no existing stamp of such a tree
-    changes.
+    Truth: the module type changes the digest for both dynamic and static
+    fields. Two instances of the same class with equal fields stamp equally.
+    """
+
+    class Scale(eqx.Module):
+        v: float = eqx.field(static=static)
+
+    class Offset(eqx.Module):
+        v: float = eqx.field(static=static)
+
+    stamp = prov.stamp_tree(Scale(2.0))
+    assert stamp == prov.stamp_tree(Scale(2.0))
+    assert stamp != prov.stamp_tree(Offset(2.0))
+
+
+def test_stamp_tree_includes_namedtuple_type():
+    """Fails if a namedtuple omits its type record from the digest.
+
+    Truth: the namedtuple digests its type before its leaf and differs from
+    the plain tuple with the same leaf.
+    """
+    Point = namedtuple("Point", "v")
+    name = f"{Point.__module__}.{Point.__qualname__}"
+    expected = _tree_digest_by_hand(
+        [(".v", np.asarray(2.0))], f"|type|{len(name)}|{name}".encode()
+    )
+    stamp = prov.stamp_tree(Point(2.0))
+    assert stamp != prov.stamp_tree((2.0,))
+    assert stamp == expected
+
+
+def test_stamp_tree_of_a_module_without_static_data_includes_its_type():
+    """Fails if a nested module with no static fields omits its type record.
+
+    Truth: the module's key path and type precede its leaves in the hand-built
+    preimage, and the plain dict and tuple add no type records.
     """
 
     class Plain(eqx.Module):
@@ -323,8 +367,10 @@ def test_stamp_tree_of_a_tree_without_static_data_is_the_leaf_digest():
 
     a, ones = jnp.arange(3.0), jnp.ones(2)
     tree = {"p": Plain(a, (ones, None))}
+    name = f"{Plain.__module__}.{Plain.__qualname__}"
     expected = _tree_digest_by_hand(
-        [("['p'].a", np.asarray(a)), ("['p'].b[0]", np.asarray(ones))]
+        [("['p'].a", np.asarray(a)), ("['p'].b[0]", np.asarray(ones))],
+        f"['p']|type|{len(name)}|{name}".encode(),
     )
     assert prov.stamp_tree(tree) == expected
 

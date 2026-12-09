@@ -710,7 +710,8 @@ def require_range(
     Args:
         name: The parameter name used in the message.
         value: A number or an array, or a pytree of them; every element is
-            checked.
+            checked. For concrete values, a plain list or tuple is read as one
+            array, as NumPy reads it, and any other container is read leaf by leaf.
         low: Lower bound, inclusive unless ``open_low``.
         high: Upper bound, inclusive unless ``open_high``.
         open_low: Exclude ``low`` itself.
@@ -727,7 +728,9 @@ def require_range(
             message names the argument.
     """
     if is_concrete(value):
-        leaves = [value]
+        leaves = jax.tree.leaves(
+            value, is_leaf=lambda x: x is None or type(x) in (list, tuple)
+        )
     else:
         leaves = [leaf for leaf in jax.tree.leaves(value) if not is_traced(leaf)]
     for leaf in leaves:

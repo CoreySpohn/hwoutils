@@ -162,9 +162,13 @@ def interp_linear(
     for fill in (left, right):
         if isinstance(fill, str) and fill != "extrapolate":
             raise ValueError(f"Unknown extrapolation mode {fill!r}.")
+    if isinstance(fp, (list, tuple)):
+        fp = jnp.asarray(fp)
     if isinstance(xp, HostGrid):
         x, fp, value, (below, above) = _interpolate_host_grid(x, xp, fp, left, right)
     else:
+        if isinstance(xp, (list, tuple)):
+            xp = jnp.asarray(xp)
         x, xp = _as_inexact(x, xp), _as_inexact(xp, x)
         if jnp.iscomplexobj(x):
             raise ValueError("Interpolation coordinates must be real.")
