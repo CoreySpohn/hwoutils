@@ -272,6 +272,24 @@ def test_elapsed_seconds_zero_origin_precision(precision):
     )
 
 
+def test_elapsed_seconds_reference_ignores_complex_leaves(precision):
+    """Fails if a complex reference leaf turns elapsed seconds complex.
+
+    Truth: exact dtype equality to the real owner, or the active lane when
+    the reference holds no real floating leaf.
+    """
+    complex_dtype = np.complex64 if precision == np.float32 else np.complex128
+    field = jnp.ones(2, dtype=complex_dtype)
+    explicit = jnp.asarray(1.0, dtype=np.float32)
+    for reference, expected in (
+        ({"field": field, "value": explicit}, np.float32),
+        ({"field": field}, precision),
+    ):
+        result = elapsed_seconds(1.0, origin_d=0.0, reference=reference)
+        assert result.dtype == expected
+        assert not result.weak_type
+
+
 @pytest.mark.parametrize(
     "transform",
     [None, jax.jit, jax.vmap, jax.grad],

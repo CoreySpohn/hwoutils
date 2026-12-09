@@ -171,8 +171,8 @@ def elapsed_seconds(
     Args:
         time_d: Scalar or array of days on the caller's clock.
         origin_d: Origin [d], a Python float fixed during tracing.
-        reference: Optional array or pytree supplying precision for weak times
-            when the origin is zero.
+        reference: Optional array or pytree. Only strong real floating leaves
+            supply precision for weak times when the origin is zero.
         what: Name of the elapsed-seconds input in error messages.
 
     Returns:
@@ -211,7 +211,7 @@ def elapsed_seconds(
                 for leaf in jax.tree.leaves(reference)
                 if isinstance(leaf, jax.Array)
                 and not getattr(leaf, "weak_type", False)
-                and jnp.issubdtype(leaf.dtype, jnp.inexact)
+                and jnp.issubdtype(leaf.dtype, jnp.floating)
             )
             dtype = jax.dtypes.canonicalize_dtype(jnp.result_type(*leaves, time_d, 1.0))
         return days_to_seconds(jnp.asarray(time_d, dtype=dtype))
