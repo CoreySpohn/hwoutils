@@ -47,6 +47,10 @@ class BudgetConfig:
         require_tier_reason: A ``medium`` or ``slow`` mark must give a reason,
             as ``reason="..."`` or a first string argument; a mark without one
             is a violation of that test.
+        exclude_compile_time: Judge each test's time budget on execution time:
+            setup plus call time minus backend compile seconds (real compiles
+            and persistent-cache loads). Trace and lowering time stay in,
+            because no cache removes them. Off keeps the call-time budget.
         clear_caches: Run ``jax.clear_caches()`` and ``gc.collect()`` after
             each test module.
         compile_cache: Enable the persistent JAX compilation cache.
@@ -73,6 +77,7 @@ class BudgetConfig:
     module_mode: str = ""
     charge_fixture_setup: bool = False
     require_tier_reason: bool = False
+    exclude_compile_time: bool = False
     clear_caches: bool = False
     compile_cache: bool = False
     compile_cache_dir: str = ".jax_cache"

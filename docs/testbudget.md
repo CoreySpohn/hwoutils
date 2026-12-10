@@ -154,6 +154,37 @@ tier counts; a rerun test has one record per attempt and counts once. Under xdis
 writes it with the workers' figures summed. Budgets can be set from this file
 after a run on the machine that enforces them.
 
+## Baseline and gate
+
+Wall time and real-compile counts measure the cache and the runner, not the
+commit, so the CI gate uses three quantities that do not depend on either:
+
+- **Programs per test file**, compiled plus loaded from the persistent cache.
+  It is identical on a cold and a warm run.
+- **Lowered module size** per file (reported, not gated).
+- **Execution seconds**: setup plus call time minus `backend_compile_duration`
+  (real compiles and cache loads). Trace and lowering time stay in, because no
+  cache removes them. Each record in `--budget-json` carries `exec_s` and
+  `backend_s`. Set `exclude_compile_time = true` to judge the per-test budgets
+  (`unit_s` and the other tiers) on this time instead of call time.
+
+One committed JSON file per precision lane holds the measured counts and
+execution seconds. Regenerate it with the whole tier, never a selection:
+
+```bash
+pytest tests -m "not slow" -n 2 --dist loadfile --precision=float64 \
+    --budget-baseline tests/testbudget-baseline-float64.json --budget-baseline-write
+```
+
+The run prints every file whose count changed (`tests/test_a.py: 120 -> 140
+(+20)`), so a regeneration shows what it accepted. `.github/scripts/ci_summary.py`
+compares a run with the baseline and fails on a file over its count times 1.15
+plus 10, the tier total over 1.10 times the baseline total, execution seconds
+over 2 times the baseline, and any skip. It reports cold wall time and never
+fails on it. `--budget-probe` times a short tracing-plus-kernels probe at the
+start and end of each process; `ci_summary.py --probe` scales execution seconds
+by it, and is off by default.
+
 ## Fixture and compilation cache
 
 With `clear_caches = true` an autouse module-scoped fixture calls
@@ -197,6 +228,7 @@ All keys live under `[tool.testbudget]`. An unknown key is an error.
 | `module_compile_budget_by_file` | empty | per-file overrides |
 | `module_compile_seconds` | 0 | compile seconds per module; 0 disables |
 | `module_compile_seconds_by_file` | empty | per-file overrides |
+| `exclude_compile_time` | `false` | judge tier budgets on execution time, backend compile excluded |
 | `module_mode` | empty | mode of the module budgets; empty follows `mode` |
 | `charge_fixture_setup` | false | judge each test with its share of fixture setup |
 | `require_tier_reason` | false | `medium` and `slow` marks must give a reason |
