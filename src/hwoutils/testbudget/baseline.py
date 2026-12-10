@@ -1,26 +1,27 @@
 """Committed per-lane baselines and the gate that compares a run with them.
 
-A baseline records what one run of the quick tier measured: programs per test
-file (compiled plus loaded from the persistent cache, so the count does not
-depend on cache state), the tier total, lowered module size per file, and the
-execution seconds (setup plus call time minus backend compile time). It is
-committed beside the tests, one file per precision lane, and changes only in a
-reviewed diff.
+A baseline records what one run of the quick tier measured. The gated count is
+the number of unique programs: distinct lowered modules (hashed without debug
+info) sent to the backend by all test processes together. It does not depend on
+cache state, worker assignment, the files that ran before, or the runner CPU,
+provided hypothesis is seeded. Programs per file are stored and reported with
+their changes, but not gated: without ``clear_caches`` a file is charged only
+for programs no earlier file on its worker already built. The baseline also
+holds lowered module size per file (reported) and the execution seconds
+(setup plus call time minus backend compile time), set from the median of
+several CI runs.
 
-Limits are derived, never stored: a file may use its baseline count times
-``COUNT_HEADROOM`` plus ``COUNT_SLACK`` programs, the tier may use the baseline
-total times ``TOTAL_HEADROOM``, and execution seconds may reach the baseline
-times ``EXEC_MULTIPLE``. Wall time and real-compile counts are never compared
-because they measure the cache and the runner.
+Limits are derived, never stored: the tier may use the baseline unique programs
+times ``UNIQUE_HEADROOM``, and execution seconds may reach the baseline times
+``EXEC_MULTIPLE``. Wall time and real-compile counts are never compared because
+they measure the cache and the runner.
 """
 
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-COUNT_HEADROOM = 1.15
-COUNT_SLACK = 10
-TOTAL_HEADROOM = 1.10
+UNIQUE_HEADROOM = 1.05
 # Hosted runners ran identical work 1.84 times apart in wall time (compile
 # seconds included) and 1.38 times apart between CPU types; twice the baseline
 # catches gross regressions and leaves room for that spread.
@@ -67,7 +68,6 @@ def make_baseline(summary: dict, lane: str = "") -> dict:
         A JSON-ready baseline.
     """
     files = {n: c for n, c in programs_by_file(summary).items() if c}
-    probe = summary.get("probe_s") or []
     return {
         "lane": lane,
         "files": files,
@@ -77,9 +77,39 @@ def make_baseline(summary: dict, lane: str = "") -> dict:
             for n, b in sorted(summary.get("module_lowered_bytes", {}).items())
             if n in files
         },
-        "exec_s": round(execution_seconds(summary), 1),
-        "probe_s": round(sum(probe) / len(probe), 4) if probe else 0.0,
+        "unique_programs": int(summary.get("unique_programs", 0)),
     }
+
+
+EXEC_RUNS_MIN = 5
+
+
+def set_execution_baseline(baseline: dict, summaries: list[dict]) -> dict:
+    """Return a baseline with ``exec_s`` set to the median over several runs.
+
+    Execution seconds vary by runner, so one run cannot set the baseline; the
+    counts come from ``--budget-baseline-write`` and the seconds from CI runs.
+
+    Args:
+        baseline: Baseline with counts.
+        summaries: ``--budget-json`` payloads of at least ``EXEC_RUNS_MIN`` runs.
+
+    Returns:
+        A copy of the baseline carrying the median execution seconds.
+
+    Raises:
+        ValueError: If fewer than ``EXEC_RUNS_MIN`` runs are given.
+    """
+    if len(summaries) < EXEC_RUNS_MIN:
+        raise ValueError(
+            f"need at least {EXEC_RUNS_MIN} runs for the execution baseline, "
+            f"got {len(summaries)}"
+        )
+    seconds = sorted(execution_seconds(s) for s in summaries)
+    median = seconds[len(seconds) // 2]
+    if len(seconds) % 2 == 0:
+        median = (seconds[len(seconds) // 2 - 1] + median) / 2
+    return {**baseline, "exec_s": round(median, 1)}
 
 
 def write_baseline(path: Path, baseline: dict) -> None:
@@ -107,18 +137,6 @@ def read_baseline(path: Path) -> dict:
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def count_limit(baseline_count: int) -> int:
-    """Return the programs one file may use given its baseline count.
-
-    Args:
-        baseline_count: Programs in the baseline (zero for a new file).
-
-    Returns:
-        The derived limit.
-    """
-    return round(baseline_count * COUNT_HEADROOM + COUNT_SLACK)
-
-
 @dataclass
 class Verdict:
     """Outcome of comparing a run with a baseline.
@@ -126,8 +144,8 @@ class Verdict:
     Attributes:
         failures: One message per gated quantity over its limit.
         deltas: Rows ``(file, baseline, measured)`` for every file whose count
-            differs, including new and removed files.
-        measured: Measured quantities: programs, exec_s, exec_ratio, total limit.
+            differs, including new and removed files (reported, not gated).
+        measured: Measured quantities: programs, unique, unique_limit, exec_s, ratio.
     """
 
     failures: list[str] = field(default_factory=list)
@@ -140,7 +158,6 @@ def compare(
     summary: dict,
     *,
     exec_multiple: float = EXEC_MULTIPLE,
-    use_probe: bool = False,
 ) -> Verdict:
     """Compare one run with a committed baseline.
 
@@ -148,8 +165,6 @@ def compare(
         baseline: Baseline from ``read_baseline``; empty means nothing to gate.
         summary: A ``--budget-json`` payload of the run.
         exec_multiple: Execution seconds may reach this multiple of the baseline.
-        use_probe: Scale the execution seconds by the probe ratio, so a slow
-            runner is not read as a slow commit. Needs a probe in both.
 
     Returns:
         The verdict: failures, count deltas and measured quantities.
@@ -161,24 +176,21 @@ def compare(
         before, after = old.get(name, 0), measured.get(name, 0)
         if before != after:
             verdict.deltas.append((name, before, after))
-        if after > count_limit(before):
-            verdict.failures.append(
-                f"{name} used {after} programs, over its limit of "
-                f"{count_limit(before)} (baseline {before}). A numeric value is "
-                "probably a static jit key; make it an array."
-            )
-    total = sum(measured.values())
-    total_limit = round(sum(old.values()) * TOTAL_HEADROOM)
-    verdict.measured.update(programs=total, programs_limit=total_limit)
-    if old and total > total_limit:
+    unique = int(summary.get("unique_programs", 0))
+    base_unique = int(baseline.get("unique_programs", 0))
+    limit = round(base_unique * UNIQUE_HEADROOM)
+    verdict.measured.update(
+        programs=sum(measured.values()), unique=unique, unique_limit=limit
+    )
+    if base_unique and unique > limit:
+        top = sorted(verdict.deltas, key=lambda r: r[2] - r[1], reverse=True)[:3]
+        where = "; ".join(f"{n} {a} -> {b}" for n, a, b in top)
         verdict.failures.append(
-            f"the tier used {total} programs, over its limit of {total_limit} "
-            f"(baseline {sum(old.values())})."
+            f"the tier built {unique} unique programs, over its limit of {limit} "
+            f"(baseline {base_unique}). A numeric value is probably a static jit "
+            f"key; make it an array. Largest per-file increases: {where}."
         )
     exec_s = execution_seconds(summary)
-    probe = summary.get("probe_s") or []
-    if use_probe and probe and baseline.get("probe_s"):
-        exec_s *= baseline["probe_s"] / (sum(probe) / len(probe))
     base_exec = baseline.get("exec_s", 0.0)
     verdict.measured.update(exec_s=exec_s, exec_base_s=base_exec)
     if base_exec:

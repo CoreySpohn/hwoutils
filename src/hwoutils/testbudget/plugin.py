@@ -19,7 +19,7 @@ from pathlib import Path
 import jax
 import pytest
 
-from hwoutils.testbudget import baseline, compiles, probe, trend
+from hwoutils.testbudget import baseline, compiles, trend
 from hwoutils.testbudget.config import MODES, load_config
 from hwoutils.testbudget.memory import GB, current_rss_bytes, peak_rss_bytes
 
@@ -68,9 +68,16 @@ def pytest_addoption(parser):
         "count change of every file; run the whole tier, not a selection",
     )
     group.addoption(
-        "--budget-probe",
+        "--testbudget-clear-caches",
+        choices=("on", "off"),
+        default=None,
+        help="override [tool.testbudget] clear_caches for this run",
+    )
+    group.addoption(
+        "--budget-fingerprints",
         action="store_true",
-        help="time a short tracing-plus-kernels probe at session start and end",
+        help="include every program fingerprint, per file and in total, in "
+        "--budget-json",
     )
 
 
@@ -125,6 +132,7 @@ def _testbudget_module(request):
     before_loads = compiles.cache_hit_count()
     before_b = compiles.backend_seconds()
     before_size = compiles.lowered_bytes()
+    before_fp = len(compiles.fingerprint_log())
     yield
     used = compiles.compile_count() - before
     used_s = compiles.compile_seconds() - before_s
@@ -135,6 +143,9 @@ def _testbudget_module(request):
     guard.module_cache_loads[name] = guard.module_cache_loads.get(name, 0) + loads
     guard.module_backend_s[name] = guard.module_backend_s.get(name, 0.0) + (
         compiles.backend_seconds() - before_b
+    )
+    guard.module_fingerprints.setdefault(name, set()).update(
+        compiles.fingerprint_log()[before_fp:]
     )
     guard.module_lowered_bytes[name] = guard.module_lowered_bytes.get(name, 0) + (
         compiles.lowered_bytes() - before_size
@@ -325,6 +336,9 @@ class BudgetGuard:
         mode = config.getoption("testbudget_mode")
         if mode:
             self.cfg = replace(self.cfg, mode=mode)
+        clear = config.getoption("testbudget_clear_caches")
+        if clear:
+            self.cfg = replace(self.cfg, clear_caches=clear == "on")
         self.records: list[dict] = []
         self.violations: list[str] = []
         self.module_violations: dict[str, list[str]] = {}
@@ -333,7 +347,7 @@ class BudgetGuard:
         self.module_cache_loads: dict[str, int] = {}
         self.module_backend_s: dict[str, float] = {}
         self.module_lowered_bytes: dict[str, int] = {}
-        self.probe_s: list[float] = []
+        self.module_fingerprints: dict[str, set] = {}
         self._mark_backend_s = 0.0
         self.worker_summaries: list[dict] = []
         self.current_tier = "unit"
@@ -346,6 +360,7 @@ class BudgetGuard:
         self._base_backend_s = 0.0
         self._base_size = 0
         self._base_loads = 0
+        self._base_fp = 0
         self._call_compiles: dict[str, tuple[int, float]] = {}
         # Fixture instances by serial number and the live serial of each
         # fixture definition.
@@ -364,6 +379,7 @@ class BudgetGuard:
         self._base_backend_s = compiles.backend_seconds()
         self._base_size = compiles.lowered_bytes()
         self._base_loads = compiles.cache_hit_count()
+        self._base_fp = len(compiles.fingerprint_log())
         if self.cfg.compile_cache:
             self._enable_compile_cache()
         if self.cfg.rss_ceiling_gb > 0 and self.cfg.rss_poll_s > 0:
@@ -371,18 +387,6 @@ class BudgetGuard:
                 target=self._watch, name="testbudget-watchdog", daemon=True
             )
             self._thread.start()
-
-    def _probe(self) -> None:
-        if self.config.getoption("budget_probe"):
-            self.probe_s.append(probe.measure())
-
-    def pytest_sessionstart(self, session):
-        """Time the speed probe before any test runs, in every process.
-
-        Args:
-            session: The pytest session.
-        """
-        self._probe()
 
     def stop(self) -> None:
         """Stop the watchdog thread."""
@@ -664,8 +668,9 @@ class BudgetGuard:
         module_lowered_bytes = dict(self.module_lowered_bytes)
         backend_s = compiles.backend_seconds() - self._base_backend_s
         lowered = compiles.lowered_bytes() - self._base_size
+        fingerprints = set(compiles.fingerprint_log()[self._base_fp :])
+        module_fingerprints = {k: set(v) for k, v in self.module_fingerprints.items()}
         loads = compiles.cache_hit_count() - self._base_loads
-        probe_s = list(self.probe_s)
         for worker in self.worker_summaries:
             records += worker["records"]
             peak = max(peak, worker["peak_rss_bytes"])
@@ -684,10 +689,12 @@ class BudgetGuard:
                 module_backend_s[name] = module_backend_s.get(name, 0.0) + seconds
             for name, size in worker.get("module_lowered_bytes", {}).items():
                 module_lowered_bytes[name] = module_lowered_bytes.get(name, 0) + size
+            fingerprints.update(worker.get("fingerprints", []))
+            for name, found in worker.get("module_fingerprints", {}).items():
+                module_fingerprints.setdefault(name, set()).update(found)
             backend_s += worker.get("backend_s", 0.0)
             lowered += worker.get("lowered_bytes", 0)
             loads += worker.get("cache_loads", 0)
-            probe_s += worker.get("probe_s", [])
         tiers = {tier: 0 for tier in ("unit", "medium", "slow")}
         for tier in {rec["nodeid"]: rec["tier"] for rec in records}.values():
             tiers[tier] = tiers.get(tier, 0) + 1
@@ -706,8 +713,10 @@ class BudgetGuard:
             "module_lowered_bytes": module_lowered_bytes,
             "backend_s": backend_s,
             "lowered_bytes": lowered,
+            "fingerprints": fingerprints,
+            "unique_programs": len(fingerprints),
+            "module_fingerprints": module_fingerprints,
             "cache_loads": loads,
-            "probe_s": probe_s,
             "wall_s": time.perf_counter() - self.start_time,
         }
 
@@ -749,10 +758,14 @@ class BudgetGuard:
                 "backend_s": compiles.backend_seconds() - self._base_backend_s,
                 "lowered_bytes": compiles.lowered_bytes() - self._base_size,
                 "cache_loads": compiles.cache_hit_count() - self._base_loads,
-                "probe_s": self.probe_s,
+                "fingerprints": sorted(
+                    set(compiles.fingerprint_log()[self._base_fp :])
+                ),
+                "module_fingerprints": {
+                    k: sorted(v) for k, v in self.module_fingerprints.items()
+                },
             }
             return
-        self._probe()
         self.final = self.summary()
         if self.worker_summaries:
             self._check_aggregated_modules(session)
@@ -779,7 +792,10 @@ class BudgetGuard:
         self.baseline_deltas = baseline.compare(old, final).deltas
         if self.config.getoption("budget_baseline_write"):
             lane = self.config.getoption("precision", None) or ""
-            baseline.write_baseline(path, baseline.make_baseline(final, lane))
+            new = baseline.make_baseline(final, lane)
+            if "exec_s" in old:
+                new["exec_s"] = old["exec_s"]
+            baseline.write_baseline(path, new)
             self.baseline_written = path
 
     def _check_aggregated_modules(self, session) -> None:
@@ -838,13 +854,18 @@ class BudgetGuard:
             "backend_s": final["backend_s"],
             "lowered_bytes": final["lowered_bytes"],
             "cache_loads": final["cache_loads"],
-            "probe_s": final["probe_s"],
+            "unique_programs": len(final["fingerprints"]),
             "lane": self.config.getoption("precision", None) or "",
             "records": [
                 {k: v for k, v in rec.items() if k != "fixtures"}
                 for rec in final["records"]
             ],
         }
+        if self.config.getoption("budget_fingerprints"):
+            payload["fingerprints"] = sorted(final["fingerprints"])
+            payload["module_fingerprints"] = {
+                k: sorted(v) for k, v in sorted(final["module_fingerprints"].items())
+            }
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n")
@@ -877,7 +898,8 @@ class BudgetGuard:
             f"programs: compiled={final['compiles']} loaded={final['cache_loads']} "
             f"backend_s={final['backend_s']:.1f} "
             f"exec_s={baseline.execution_seconds(final):.1f} "
-            f"lowered_mb={final['lowered_bytes'] / 1024**2:.1f}"
+            f"lowered_mb={final['lowered_bytes'] / 1024**2:.1f} "
+            f"unique={len(final['fingerprints'])}"
         )
         if getattr(self, "baseline_deltas", None) is not None:
             verb = "rewritten" if hasattr(self, "baseline_written") else "unchanged"

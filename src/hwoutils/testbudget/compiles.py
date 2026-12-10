@@ -41,6 +41,7 @@ strand a pending hit on a thread other than the pytest thread, which is not
 cleaned up.
 """
 
+import hashlib
 import io
 import threading
 
@@ -54,6 +55,7 @@ _seconds = 0.0
 _cache_hits = 0
 _backend_seconds = 0.0
 _lowered_bytes = 0
+_fingerprints: list[str] = []
 _installed = False
 _state = threading.local()
 
@@ -86,14 +88,20 @@ def reset_pending() -> None:
     _state.pending_hits = 0
 
 
-def _module_bytes(module) -> int:
-    """Return the serialized size of an MLIR module, or zero if it cannot be read."""
+def _module_bytes(module) -> tuple[int, str]:
+    """Return the serialized size and a fingerprint of an MLIR module.
+
+    The fingerprint is a short hash of the module bytecode, so two requests for
+    the same program share it in any process. A module that cannot be read
+    gives ``(0, "")``; a probe must never fail a compile.
+    """
     try:
         buffer = io.BytesIO()
         module.operation.write_bytecode(buffer)
-        return buffer.tell()
-    except Exception:  # a size probe must never fail a compile
-        return 0
+        text = module.operation.get_asm(enable_debug_info=False, use_local_scope=True)
+        return buffer.tell(), hashlib.blake2b(text.encode(), digest_size=8).hexdigest()
+    except Exception:
+        return 0, ""
 
 
 def _wrap_compile_or_get_cached() -> None:
@@ -108,7 +116,10 @@ def _wrap_compile_or_get_cached() -> None:
 
     def compile_or_get_cached(backend, computation, *args, **kwargs):
         global _lowered_bytes
-        _lowered_bytes += _module_bytes(computation)
+        size, fingerprint = _module_bytes(computation)
+        _lowered_bytes += size
+        if fingerprint:
+            _fingerprints.append(fingerprint)
         return original(backend, computation, *args, **kwargs)
 
     compiler.compile_or_get_cached = compile_or_get_cached
@@ -171,3 +182,13 @@ def lowered_bytes() -> int:
         Summed serialized size [bytes] of every lowered module, compiled or loaded.
     """
     return _lowered_bytes
+
+
+def fingerprint_log() -> list[str]:
+    """Return the fingerprint of every compile request, in order.
+
+    Returns:
+        One fingerprint per module sent to the backend, compiled or loaded.
+        The same program requested twice appears twice.
+    """
+    return _fingerprints

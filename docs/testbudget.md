@@ -157,19 +157,30 @@ after a run on the machine that enforces them.
 ## Baseline and gate
 
 Wall time and real-compile counts measure the cache and the runner, not the
-commit, so the CI gate uses three quantities that do not depend on either:
+commit, so the CI gate uses quantities that depend on neither:
 
-- **Programs per test file**, compiled plus loaded from the persistent cache.
-  It is identical on a cold and a warm run.
-- **Lowered module size** per file (reported, not gated).
+- **Unique programs** (gated): the number of distinct lowered modules, hashed
+  without debug info, sent to the backend by all test processes together
+  (`unique_programs` in `--budget-json`; the union of the xdist workers). It is
+  the same on a cold and a warm run, for any worker assignment and any runner
+  CPU, with no `clear_caches`. Seed hypothesis (`derandomize=True` in the
+  settings profile, or `--hypothesis-seed=0`), because drawn shapes are
+  programs.
+- **Programs per file** (reported, not gated): requests compiled plus loaded
+  from the cache. Without `clear_caches` a file is charged only for programs no
+  earlier file on its worker built, so these depend on assignment; they show
+  where a change in the total came from.
+- **Lowered module size** per file (reported).
 - **Execution seconds**: setup plus call time minus `backend_compile_duration`
   (real compiles and cache loads). Trace and lowering time stay in, because no
   cache removes them. Each record in `--budget-json` carries `exec_s` and
   `backend_s`. Set `exclude_compile_time = true` to judge the per-test budgets
   (`unit_s` and the other tiers) on this time instead of call time.
+  `--budget-fingerprints` adds every fingerprint, per file and in total, to the
+  JSON for diffing two runs.
 
-One committed JSON file per precision lane holds the measured counts and
-execution seconds. Regenerate it with the whole tier, never a selection:
+One committed JSON file per precision lane holds the counts and the execution
+baseline. Regenerate the counts with the whole tier, never a selection:
 
 ```bash
 pytest tests -m "not slow" -n 2 --dist loadfile --precision=float64 \
@@ -177,13 +188,18 @@ pytest tests -m "not slow" -n 2 --dist loadfile --precision=float64 \
 ```
 
 The run prints every file whose count changed (`tests/test_a.py: 120 -> 140
-(+20)`), so a regeneration shows what it accepted. `.github/scripts/ci_summary.py`
-compares a run with the baseline and fails on a file over its count times 1.15
-plus 10, the tier total over 1.10 times the baseline total, execution seconds
-over 2 times the baseline, and any skip. It reports cold wall time and never
-fails on it. `--budget-probe` times a short tracing-plus-kernels probe at the
-start and end of each process; `ci_summary.py --probe` scales execution seconds
-by it, and is off by default.
+(+20)`), so a regeneration shows what it accepted. It keeps the existing
+`exec_s`, which comes from CI instead: run the tier at least 5 times on the
+runner and set the median with
+
+```bash
+testbudget exec-baseline tests/testbudget-baseline-float64.json budget-1.json ... budget-5.json
+```
+
+`.github/scripts/ci_summary.py` compares a run with the baseline and fails on
+unique programs over 1.05 times the baseline, execution seconds over 2 times
+the baseline (a guard against gross regressions), and any skip. It reports cold
+wall time and never fails on it.
 
 ## Fixture and compilation cache
 
