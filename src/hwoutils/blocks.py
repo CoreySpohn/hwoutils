@@ -68,6 +68,10 @@ class AbstractBlock(eqx.Module):
     cube coordinates and :meth:`from_unit` the map. A block without one keeps the
     defaults, ``unit_size`` of ``None`` and a refusing ``from_unit``.
 
+    A block with a Gaussian density may also offer :meth:`coloured`, an affine map
+    from standard normal coordinates to the coordinates of :meth:`log_prob`.
+    A host can check :attr:`has_colouring` before using the map.
+
     Attributes:
         owns: Path of the owned node; the key of the block's entry in a fit.
         reads: Model paths read besides the owned node.
@@ -107,6 +111,11 @@ class AbstractBlock(eqx.Module):
         The number of unit-cube coordinates :meth:`from_unit` consumes.
         """
         return None
+
+    @property
+    def has_colouring(self) -> bool:
+        """Whether the block supplies :meth:`coloured`. False by default."""
+        return False
 
     @abstractmethod
     def forward(self, x: dict[str, ArrayLike], model) -> dict[str, object]:
@@ -184,6 +193,28 @@ class AbstractBlock(eqx.Module):
                 ``None``).
         """
         raise NotImplementedError(f"{type(self).__name__} has no unit-cube map")
+
+    def coloured(self, u: dict[str, ArrayLike], model) -> dict[str, Array]:
+        """Map standard normal coordinates to the block's Gaussian prior.
+
+        The map is ``mean + L @ u`` in flattened coordinates, where ``L @ L.T``
+        is the prior covariance. Blocks that provide it also set
+        :attr:`has_colouring` to true.
+
+        Args:
+            u: Standard normal coordinates, one array per name in
+                ``coordinate_names`` with the shape of the corresponding coordinate.
+            model: The model whose paths the block reads.
+
+        Returns:
+            A mapping with the same names and shapes as ``u``.
+
+        Raises:
+            NotImplementedError: The block has no Gaussian colouring map.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} has no Gaussian colouring map"
+        )
 
     @abstractmethod
     def same_layout(self, other) -> bool:
