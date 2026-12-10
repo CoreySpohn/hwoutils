@@ -143,14 +143,17 @@ def test_a_read_cycle_is_refused():
         block_order({"a": a, "b": b})
 
 
-def test_a_block_defaults_to_non_periodic_with_no_unit_map():
-    """Fails if a plain block claims a period, a wall or a unit-cube map it lacks."""
+def test_a_block_defaults_to_no_periods_walls_or_optional_maps():
+    """Fails if a plain block claims a period, wall, unit-cube map or colouring."""
     block = _orbit()
     assert block.walls == ()
     assert block.periods == (None, None)
     assert block.unit_size is None
+    assert block.has_colouring is False
     with pytest.raises(NotImplementedError, match="no unit-cube map"):
         block.from_unit(jnp.zeros(1), _model())
+    with pytest.raises(NotImplementedError, match="_Block has no Gaussian colouring"):
+        block.coloured({"a": jnp.zeros(()), "b": jnp.zeros(())}, _model())
 
 
 def test_periods_are_static_and_aligned_with_the_coordinate_names():
@@ -314,9 +317,32 @@ class _Gauss(eqx.Module):
     def log_prob(self, value):
         return -0.5 * ((value - self.mean) / self.scale) ** 2
 
+    def coloured(self, u):
+        return self.mean + self.scale * u
+
     def sample(self, key, sample_shape=()):
         shape = (*sample_shape, *self.mean.shape)
-        return self.mean + self.scale * jax.random.normal(key, shape)
+        return self.coloured(jax.random.normal(key, shape))
+
+
+def test_block_can_forward_colouring_to_a_model_dependent_law():
+    """Fails if the block drops the location read from the model."""
+
+    class GaussianBlock(_Block):
+        @property
+        def has_colouring(self):
+            return True
+
+        def coloured(self, u, model):
+            law = _Gauss(resolve(model, self.owns))
+            return {"a": law.coloured(u["a"])}
+
+    block = GaussianBlock("star.mass_Msun", coordinate_names=("a",))
+    assert block.has_colouring is True
+    u = {"a": jnp.asarray(0.5)}
+    model = _model()
+    assert block.coloured(u, model) == {"a": 1.25}
+    assert block.coloured(u, assign(model, block.owns, 2.0)) == {"a": 2.25}
 
 
 class _Leaves(eqx.Module):
