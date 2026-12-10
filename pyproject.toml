@@ -49,6 +49,7 @@ testbudget = "hwoutils.testbudget.cli:main"
 
 [project.entry-points.pytest11]
 "hwoutils.testing.precision" = "hwoutils.testing.precision"
+"hwoutils.testing.recorded_properties" = "hwoutils.testing.recorded_properties"
 
 [project.urls]
 Homepage = "https://github.com/CoreySpohn/hwoutils"
