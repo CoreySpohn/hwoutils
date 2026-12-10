@@ -242,8 +242,8 @@ def test_counts_agree_between_cold_and_warm_runs(pytester, tmp_path):
 
 def test_time_budget_can_exclude_compile_time(pytester, tmp_path):
     """Fails if a test over its budget only through backend compile still fails."""
-    body = EVENTS.format(events=COLD)
-    table = 'mode = "enforce"\nunit_s = 0.2\nexclude_compile_time = true'
+    body = EVENTS.format(events=COLD).replace("0.3", "0.9").replace("0.05", "0.2")
+    table = 'mode = "enforce"\nunit_s = 0.45\nexclude_compile_time = true'
     result, _ = _budget_run(pytester, tmp_path, body, table=table)
     result.assert_outcomes(passed=1)
     result, _ = _budget_run(
