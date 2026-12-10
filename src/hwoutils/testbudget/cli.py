@@ -23,7 +23,26 @@ def main(argv: list[str] | None = None) -> int:
     trend = sub.add_parser("trend", help="print recent runs and flag growth")
     trend.add_argument("target", help="library name or path to a .jsonl file")
     trend.add_argument("--last", type=int, default=20, help="rows to print")
+    execution = sub.add_parser(
+        "exec-baseline",
+        help="set exec_s in a baseline to the median of several --budget-json runs",
+    )
+    execution.add_argument("baseline", help="baseline file to update in place")
+    execution.add_argument("runs", nargs="+", help="--budget-json files, at least 5")
     args = parser.parse_args(argv)
+
+    if args.command == "exec-baseline":
+        import json
+
+        from hwoutils.testbudget import baseline
+
+        runs = [json.loads(Path(p).read_text()) for p in args.runs]
+        updated = baseline.set_execution_baseline(
+            baseline.read_baseline(args.baseline), runs
+        )
+        baseline.write_baseline(Path(args.baseline), updated)
+        print(f"exec_s = {updated['exec_s']} (median of {len(runs)} runs)")
+        return 0
 
     path = Path(args.target).expanduser()
     if path.suffix != ".jsonl":
