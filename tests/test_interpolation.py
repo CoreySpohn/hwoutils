@@ -287,7 +287,14 @@ def test_host_grid_default_fills_clamp_to_the_end_samples(precision):
     np.testing.assert_array_equal(out, fp[jnp.asarray([0, -1])])
 
 
-@pytest.mark.parametrize("dtype", [np.float32, "float32", np.dtype("float32")])
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(np.float32, id="type"),
+        pytest.param("float32", id="str"),
+        pytest.param(np.dtype("float32"), id="dtype"),
+    ],
+)
 def test_host_knot_coordinates_accepts_what_numpy_calls_a_dtype(dtype):
     """Fails if a dtype class or name is refused where a dtype instance works."""
     anchor, *_ = host_knot_coordinates(HOST_KNOTS, dtype)
