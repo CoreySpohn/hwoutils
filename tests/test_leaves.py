@@ -715,7 +715,7 @@ assert staged == [{cpu0}] * len(leaves)
 jax.devices = lambda *a: (_ for _ in ()).throw(RuntimeError("Unknown backend"))
 staged.clear()
 with jax.default_device(cpu1):
-    out = canonical(tree, device=jax.sharding.SingleDeviceSharding(cpu0))
+    out = canonical(tree, device=jax.sharding.make_single_device_sharding(cpu0))
 assert all(x.devices() == {cpu0} for x in jax.tree.leaves(out))
 assert staged == [{cpu0}] * len(leaves)
 """

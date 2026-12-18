@@ -216,7 +216,13 @@ def module_budget_messages(
 
 
 def clear_jax_caches() -> None:
-    """Drop JAX compilation caches and collect garbage."""
+    """Drop Equinox and JAX compilation caches and collect garbage."""
+    try:
+        import equinox as eqx
+    except ImportError:  # equinox is an optional extra of hwoutils
+        eqx = None
+    if eqx is not None:
+        eqx.clear_caches()
     jax.clear_caches()
     gc.collect()
 

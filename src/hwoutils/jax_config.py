@@ -35,7 +35,9 @@ def set_host_device_count(n: int) -> None:
 
     By default XLA treats all CPU cores as one device. This function
     sets the ``XLA_FLAGS`` environment variable so that
-    :func:`jax.pmap` can distribute work across *n* host devices.
+    :func:`jax.shard_map` can distribute work across *n* host devices.
+    Recent JAX versions also accept the ``jax_num_cpu_devices`` config option
+    (``jax.config.update("jax_num_cpu_devices", n)``) for the same purpose.
 
     Must be called before any JAX computation.
 
