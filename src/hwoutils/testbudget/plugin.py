@@ -20,7 +20,7 @@ import jax
 import pytest
 
 from hwoutils.testbudget import baseline, compiles, trend
-from hwoutils.testbudget.config import MODES, load_config
+from hwoutils.testbudget.config import MODES, load_config, timing_mode_from_env
 from hwoutils.testbudget.memory import GB, current_rss_bytes, peak_rss_bytes
 
 ABORT_EXIT_CODE = 97
@@ -39,6 +39,12 @@ def pytest_addoption(parser):
         choices=MODES,
         default=None,
         help="override [tool.testbudget] mode",
+    )
+    group.addoption(
+        "--testbudget-timing",
+        choices=MODES,
+        default=None,
+        help="override TESTBUDGET_TIMING and [tool.testbudget] timing_mode",
     )
     group.addoption(
         "--testbudget-off", action="store_true", help="disable the guard for this run"
@@ -199,21 +205,26 @@ def _testbudget_module(request):
         clear_jax_caches()
     if hasattr(request.config, "workerinput"):
         return
-    messages = module_budget_messages(
+    counts, seconds = module_budget_violations(
         guard.cfg,
         name,
         guard.module_compiles[name],
         guard.module_compile_s[name],
         guard.module_cache_loads[name],
     )
-    guard.module_violations[name] = messages
-    if messages and guard.cfg.module_enforced():
-        raise AssertionError("\n".join(messages))
+    guard.module_violations[name] = counts + seconds
+    failures = []
+    if guard.cfg.module_enforced():
+        failures.extend(counts)
+    if guard.cfg.timing_enforced():
+        failures.extend(seconds)
+    if failures:
+        raise AssertionError("\n".join(failures))
 
 
-def module_budget_messages(
+def module_budget_violations(
     cfg, name: str, used: int, used_s: float, loads: int = 0
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """Return the module compile budget violations for one test module.
 
     The count budget is on programs compiled or loaded from the persistent
@@ -231,16 +242,17 @@ def module_budget_messages(
         loads: Number of programs loaded from the persistent cache.
 
     Returns:
-        One message per violated budget; empty when both budgets hold.
+        Separate message lists for program counts and compile seconds.
     """
-    messages = []
+    counts = []
+    seconds = []
     base = Path(name).name
     limit = cfg.module_compile_budget_by_file.get(
         name, cfg.module_compile_budget_by_file.get(base, cfg.module_compile_budget)
     )
     if limit and used + loads > limit:
         detail = f" ({loads} from the cache)" if loads else ""
-        messages.append(
+        counts.append(
             f"testbudget: {name} compiled {used + loads} programs{detail}, over its "
             f"budget of {limit}. "
             "A numeric value is probably a static jit key; make it an array, or "
@@ -251,13 +263,13 @@ def module_budget_messages(
         cfg.module_compile_seconds_by_file.get(base, cfg.module_compile_seconds),
     )
     if limit_s and used_s > limit_s:
-        messages.append(
+        seconds.append(
             f"testbudget: {name} spent {used_s:.1f} s compiling {used} programs, "
             f"over its budget of {limit_s:.1f} s. Find the expensive programs "
             "with --budget-report; shrink them, share them through a fixture, "
             "or make a static jit key an array."
         )
-    return messages
+    return counts, seconds
 
 
 def clear_jax_caches() -> None:
@@ -387,11 +399,16 @@ class BudgetGuard:
         mode = config.getoption("testbudget_mode")
         if mode:
             self.cfg = replace(self.cfg, mode=mode)
+        env_timing = timing_mode_from_env()
+        timing = config.getoption("testbudget_timing") or env_timing
+        if timing:
+            self.cfg = replace(self.cfg, timing_mode=timing)
         clear = config.getoption("testbudget_clear_caches")
         if clear:
             self.cfg = replace(self.cfg, clear_caches=clear == "on")
         self.records: list[dict] = []
         self.violations: list[str] = []
+        self.timing_violations: set[str] = set()
         self.module_violations: dict[str, list[str]] = {}
         self.module_compiles: dict[str, int] = {}
         self.module_compile_s: dict[str, float] = {}
@@ -647,17 +664,19 @@ class BudgetGuard:
         self.records.append(item._testbudget_record)
         if report.outcome != "passed":
             return report
-        problems = list(getattr(item, "_testbudget_program_problems", []))
+        timing = []
+        other = list(getattr(item, "_testbudget_program_problems", []))
         tmarker = item.get_closest_marker(tier) if tier != "unit" else None
         if self.cfg.require_tier_reason and tmarker and not _has_reason(tmarker):
-            problems.append(
+            other.append(
                 f"testbudget: this test's {tier} mark gives no reason; write "
                 f'@pytest.mark.{tier}(reason="...") saying why it cannot be a '
                 "cheaper tier."
             )
         if spent_s > limit_s:
+            self.timing_violations.add(item.nodeid)
             basis = "executed for" if self.cfg.exclude_compile_time else "took"
-            problems.append(
+            timing.append(
                 f"testbudget: this {tier} test {basis} {spent_s:.2f} s, "
                 f"over its budget of "
                 f"{limit_s:.1f} s. Shrink the grid, reuse a compiled fixture, "
@@ -666,17 +685,21 @@ class BudgetGuard:
             )
         cmarker = item.get_closest_marker("compile_budget")
         if cmarker and cmarker.args and n_compiles > int(cmarker.args[0]):
-            problems.append(
+            other.append(
                 f"testbudget: this test compiled {n_compiles} programs, "
                 f"over its budget of "
                 f"{int(cmarker.args[0])}. A value is probably a static jit key."
             )
-        if problems:
-            self.violations.extend(f"{item.nodeid}: {p}" for p in problems)
-            if self.cfg.mode == "enforce":
-                report.outcome = "failed"
-                item._testbudget_record["passed"] = False
-                report.longrepr = "\n".join(problems)
+        self.violations.extend(f"{item.nodeid}: {p}" for p in other + timing)
+        failures = []
+        if self.cfg.mode == "enforce":
+            failures.extend(other)
+        if self.cfg.timing_enforced():
+            failures.extend(timing)
+        if failures:
+            report.outcome = "failed"
+            item._testbudget_record["passed"] = False
+            report.longrepr = "\n".join(failures)
         return report
 
     def judge_fixture_charges(self) -> None:
@@ -688,6 +711,7 @@ class BudgetGuard:
             limit = rec["limit_s"]
             if not rec["passed"] or rec["call_s"] > limit or rec["cost_s"] <= limit:
                 continue
+            self.timing_violations.add(rec["nodeid"])
             self.fixture_violations.append(
                 f"{rec['nodeid']}: testbudget: this {rec['tier']} test costs "
                 f"{rec['cost_s']:.2f} s with its share of fixture setup (call "
@@ -715,6 +739,7 @@ class BudgetGuard:
             + [m for msgs in self.module_violations.values() for m in msgs]
         )
         fixture_violations = list(self.fixture_violations)
+        timing_violations = set(self.timing_violations)
         module_compiles = dict(self.module_compiles)
         module_compile_s = dict(self.module_compile_s)
         module_cache_loads = dict(self.module_cache_loads)
@@ -733,6 +758,7 @@ class BudgetGuard:
             violations += worker["violations"]
             violations += worker.get("fixture_violations", [])
             fixture_violations += worker.get("fixture_violations", [])
+            timing_violations.update(worker.get("timing_violations", []))
             for name, count in worker["module_compiles"].items():
                 module_compiles[name] = module_compiles.get(name, 0) + count
             for name, seconds in worker.get("module_compile_s", {}).items():
@@ -756,6 +782,8 @@ class BudgetGuard:
             "records": records,
             "tiers": tiers,
             "fixture_violations": fixture_violations,
+            "timing_mode": self.cfg.timing_mode or self.cfg.mode,
+            "timing_violations": sorted(timing_violations),
             "peak_rss_bytes": peak,
             "compiles": n_compiles,
             "violations": violations,
@@ -800,6 +828,7 @@ class BudgetGuard:
             self.config.workeroutput["testbudget"] = {
                 "records": self.records,
                 "fixture_violations": self.fixture_violations,
+                "timing_violations": sorted(self.timing_violations),
                 "peak_rss_bytes": peak_rss_bytes(),
                 "compiles": compiles.compile_count() - self._base_compiles,
                 "violations": self.violations,
@@ -825,7 +854,7 @@ class BudgetGuard:
             self._check_aggregated_modules(session)
         if (
             self.final["fixture_violations"]
-            and self.cfg.mode == "enforce"
+            and self.cfg.timing_enforced()
             and not session.exitstatus
         ):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
@@ -858,9 +887,14 @@ class BudgetGuard:
         for name, count in sorted(final["module_compiles"].items()):
             seconds = final["module_compile_s"].get(name, 0.0)
             loads = final["module_cache_loads"].get(name, 0)
-            messages = module_budget_messages(self.cfg, name, count, seconds, loads)
-            final["violations"].extend(messages)
-            if messages and self.cfg.module_enforced() and not session.exitstatus:
+            count_problems, timing = module_budget_violations(
+                self.cfg, name, count, seconds, loads
+            )
+            final["violations"].extend(count_problems + timing)
+            if not session.exitstatus and (
+                (count_problems and self.cfg.module_enforced())
+                or (timing and self.cfg.timing_enforced())
+            ):
                 session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     def _write_trend(self, final: dict) -> None:
@@ -894,6 +928,8 @@ class BudgetGuard:
             "sha": trend.git_sha(self.root),
             "mode": self.cfg.mode,
             "module_mode": self.cfg.module_mode or self.cfg.mode,
+            "timing_mode": final["timing_mode"],
+            "timing_violations": final["timing_violations"],
             "wall_s": final["wall_s"],
             "peak_rss_gb": final["peak_rss_bytes"] / GB,
             "compiles": final["compiles"],

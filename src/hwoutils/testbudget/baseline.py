@@ -158,6 +158,7 @@ def compare(
     summary: dict,
     *,
     exec_multiple: float = EXEC_MULTIPLE,
+    exec_gate: bool = True,
 ) -> Verdict:
     """Compare one run with a committed baseline.
 
@@ -165,6 +166,7 @@ def compare(
         baseline: Baseline from ``read_baseline``; empty means nothing to gate.
         summary: A ``--budget-json`` payload of the run.
         exec_multiple: Execution seconds may reach this multiple of the baseline.
+        exec_gate: If false, measure execution time without failing on it.
 
     Returns:
         The verdict: failures, count deltas and measured quantities.
@@ -195,7 +197,7 @@ def compare(
     verdict.measured.update(exec_s=exec_s, exec_base_s=base_exec)
     if base_exec:
         verdict.measured["exec_ratio"] = exec_s / base_exec
-        if exec_s > base_exec * exec_multiple:
+        if exec_gate and exec_s > base_exec * exec_multiple:
             verdict.failures.append(
                 f"execution time {exec_s:.0f} s (setup plus call, backend compile "
                 f"excluded) is {exec_s / base_exec:.2f} times the baseline "

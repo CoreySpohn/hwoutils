@@ -31,6 +31,25 @@ resident memory, and compiles per module. `--testbudget-mode report` or
 `--testbudget-mode enforce` overrides the file for one run, and
 `--testbudget-off` disables the guard.
 
+## Timing on GitHub and the cluster
+
+Hosted runners vary in speed. GitHub Actions sets `TESTBUDGET_TIMING=report`
+so time overruns appear in the report and the job can still pass. The
+warm-cache cluster run enforces the time budgets. Keep `mode = "enforce"`
+on GitHub to enforce `compile_budget(n)`, required tier reasons and compiled
+program limits. Module compile counts follow `module_mode`, which defaults
+to `mode`. Memory ceilings apply in every mode. The unique-program baseline
+check is independent of timing.
+
+The pytest timing checks cover a test's tier budget (including a
+`time_budget` override), its share of fixture setup when enabled, and the
+module's compile seconds. Set `timing_mode` in `[tool.testbudget]` to
+`"report"` or `"enforce"`. An empty or omitted value follows `mode`,
+including a change made with `--testbudget-mode`. A nonempty
+`TESTBUDGET_TIMING` overrides the file and must be `report` or `enforce`.
+`--testbudget-timing report` or `--testbudget-timing enforce` takes
+precedence over both.
+
 ## Tiers
 
 Each test carries one tier. A test with no marker is unit.
@@ -41,9 +60,9 @@ Each test carries one tier. A test with no marker is unit.
 | medium | `@pytest.mark.medium` | `medium_s` (30 s) | integration across modules, small convergence ladders |
 | slow | `@pytest.mark.slow` | `slow_s` (300 s) | production-size grids and campaigns |
 
-A test over its tier budget fails in enforce mode with a message naming the
-time and the budget. The remedy is to shrink the test or reuse a compiled
-fixture, not to raise the budget. `@pytest.mark.time_budget(seconds)`
+A test over its tier budget fails when timing is enforced. The message gives
+the time and the budget. Shrink the test or reuse a compiled fixture.
+`@pytest.mark.time_budget(seconds)`
 overrides the tier for one test and should carry a comment giving the reason.
 
 With `require_tier_reason = true`, a `medium` or `slow` mark must say why the
@@ -71,9 +90,9 @@ that uses a fixture also uses every fixture set up inside that fixture's
 setup, so a later test reusing the cached value shares those too. The users
 are taken as the call phase ends, before any teardown, and a test rerun counts
 as one user. A fixture first set up inside a test body is already
-part of that test's call time and carries no further charge. The charge is judged when the session ends, because
-the number of users is known only then: in enforce mode the session exits
-nonzero and lists each test under over-budget items. `--budget-report` lists
+part of that test's call time and carries no further charge. The plugin
+judges charges at session end when it knows the number of users. It lists
+each overrun and exits nonzero if timing is enforced. `--budget-report` lists
 the tests with the largest fixture charge and the fixture behind it.
 
 ## Memory
@@ -128,19 +147,15 @@ count and seconds per module, top ten by seconds.
 - `module_compile_seconds` and `module_compile_seconds_by_file` cap the compile
   seconds in a test module the same way. Count is a weak proxy, since a 0.1 s
   compile and an 18 s compile count the same, so a seconds budget catches a
-  regression that adds a few expensive programs. The budget is off by default,
-  follows `mode` (reported in `report`, an error in the last test's teardown in
-  `enforce`), and is used as written: the plugin applies no scale factor to any
-  budget, so set a looser value for a slower runner. Under xdist the module
-  counts and seconds are summed over workers and checked once at the end of the
-  session, so a module split across workers is judged on its total; in enforce
-  mode the session then exits nonzero and lists the module under over-budget
-  items, because no test is left to fail.
+  regression that adds a few expensive programs. The budget is off by default.
+  When enabled it follows the timing mode. An enforced overrun causes an
+  error in the last test's teardown.
 
-`module_mode` sets the mode of the module budgets alone; empty follows `mode`.
-A library that enforces its test budgets can add module budgets with
-`module_mode = "report"`, read the violations for a few runs, and then switch
-them to `enforce`.
+Under xdist the controller sums module counts and seconds over workers and
+checks both totals once at session end. It reports all overruns and exits
+nonzero if an enforced budget was exceeded. For example, with
+`module_mode = "enforce"` and `timing_mode = "report"`, a module can fail
+for compiling too many programs even when its compile seconds are report only.
 
 ## Session JSON
 
@@ -154,10 +169,18 @@ tier counts; a rerun test has one record per attempt and counts once. Under xdis
 writes it with the workers' figures summed. Budgets can be set from this file
 after a run on the machine that enforces them.
 
+`timing_mode` gives the effective timing mode. `timing_violations` lists the
+sorted, distinct pytest node IDs of tests that exceeded their own time budget
+or exceeded it with fixture charges. The list includes overruns in both modes
+and across all workers so the cluster can rerun exactly those tests. A module
+compile-seconds overrun has no individual test ID. Its message appears in
+`violations` alongside the per-test messages.
+
 ## Baseline and gate
 
-Wall time and real-compile counts measure the cache and the runner, not the
-commit, so the CI gate uses quantities that depend on neither:
+The baseline comparison reports wall time and real-compile counts separately
+because both depend on the cache and the runner. It tracks these quantities
+for each precision lane.
 
 - **Unique programs** (gated): the number of distinct lowered modules, hashed
   without debug info, sent to the backend by all test processes together
@@ -189,17 +212,20 @@ pytest tests -m "not slow" -n 2 --dist loadfile --precision=float64 \
 
 The run prints every file whose count changed (`tests/test_a.py: 120 -> 140
 (+20)`), so a regeneration shows what it accepted. It keeps the existing
-`exec_s`, which comes from CI instead: run the tier at least 5 times on the
-runner and set the median with
+`exec_s`. To set the execution baseline, run the tier at least five times
+on the warm-cache cluster and take the median with
 
 ```bash
 testbudget exec-baseline tests/testbudget-baseline-float64.json budget-1.json ... budget-5.json
 ```
 
-`.github/scripts/ci_summary.py` compares a run with the baseline and fails on
-unique programs over 1.05 times the baseline, execution seconds over 2 times
-the baseline (a guard against gross regressions), and any skip. It reports cold
-wall time and never fails on it.
+With a budget summary and baseline, `.github/scripts/ci_summary.py` fails on
+unique programs over 1.05 times the baseline. It also fails on unexpected
+skips. The execution limit is twice the baseline. The script reads
+`TESTBUDGET_TIMING` and defaults to `enforce` when it is empty or unset.
+`--timing report` keeps the measured seconds and ratio in the job summary
+and leaves the timing verdict to the cluster. Use `--timing enforce` to
+apply the execution limit even when the environment selects `report`.
 
 ## Fixture and compilation cache
 
@@ -245,7 +271,8 @@ All keys live under `[tool.testbudget]`. An unknown key is an error.
 | `module_compile_seconds` | 0 | compile seconds per module; 0 disables |
 | `module_compile_seconds_by_file` | empty | per-file overrides |
 | `exclude_compile_time` | `false` | judge tier budgets on execution time, backend compile excluded |
-| `module_mode` | empty | mode of the module budgets; empty follows `mode` |
+| `module_mode` | empty | mode for module compile counts, defaults to `mode` |
+| `timing_mode` | empty | mode for test time, fixture charges and module compile seconds, defaults to `mode` |
 | `charge_fixture_setup` | false | judge each test with its share of fixture setup |
 | `require_tier_reason` | false | `medium` and `slow` marks must give a reason |
 | `clear_caches` | false | clear JAX caches after each module |

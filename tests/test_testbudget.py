@@ -14,6 +14,12 @@ from hwoutils.testbudget.config import load_config
 pytest_plugins = ["pytester"]
 
 
+@pytest.fixture(autouse=True)
+def _clear_timing_override(monkeypatch):
+    """Let nested pytest sessions choose their own timing policy on CI."""
+    monkeypatch.delenv("TESTBUDGET_TIMING", raising=False)
+
+
 def _run_budget(pytester, *args):
     # A nested run shares the outer process's JAX precision.
     return pytester.runpytest_inprocess(
@@ -66,18 +72,52 @@ def test_tier_marker_selects_budget(project):
     result.assert_outcomes(passed=1)
 
 
-def test_cli_mode_overrides_pyproject(project):
-    """Fails if the command line switch cannot adopt a library in report mode."""
-    result = project(
-        'mode = "enforce"\nunit_s = 0.1', SLEEPY, args=("--testbudget-mode", "report")
-    )
-    result.assert_outcomes(passed=1)
+@pytest.mark.parametrize(
+    "configured, env, args, expected",
+    [
+        ("", "", (), "report"),
+        ("enforce", "", (), "enforce"),
+        ("enforce", "report", (), "report"),
+        ("", "report", ("--testbudget-timing", "enforce"), "enforce"),
+    ],
+)
+def test_cli_mode_overrides_pyproject(
+    project, tmp_path, monkeypatch, configured, env, args, expected
+):
+    """Fails if timing overrides lose precedence or ignore the effective mode."""
+    monkeypatch.setenv("TESTBUDGET_TIMING", env)
+    out = tmp_path / "budget.json"
+    table = f'mode = "enforce"\nunit_s = 0.1\ntiming_mode = "{configured}"'
+    flags = ("--testbudget-mode", "report", "--budget-json", str(out), *args)
+    result = project(table, SLEEPY, args=flags)
+    assert result.ret == (1 if expected == "enforce" else 0)
+    data = json.loads(out.read_text())
+    assert data["mode"] == "report"
+    assert data["timing_mode"] == expected
+    assert data["timing_violations"] == ["test_demo.py::test_sleepy"]
 
 
-def test_compile_budget_marker_counts_distinct_programs(project):
-    """Fails if value-different static jit keys are not counted as compiles."""
+def test_invalid_timing_environment_raises(monkeypatch, pytestconfig):
+    """Fails if a typo in the timing override silently disables enforcement."""
+    from hwoutils.testbudget.plugin import BudgetGuard
+
+    monkeypatch.setenv("TESTBUDGET_TIMING", "enforced")
+    with pytest.raises(ValueError, match="TESTBUDGET_TIMING"):
+        BudgetGuard(pytestconfig)
+
+
+@pytest.mark.parametrize("mode, timing", [("enforce", "report"), ("report", "enforce")])
+def test_compile_budget_marker_counts_distinct_programs(
+    project, tmp_path, monkeypatch, mode, timing
+):
+    """Fails if reporting time changes the compile gate or vice versa."""
+    monkeypatch.setenv("TESTBUDGET_TIMING", timing)
     body = """
 import jax, jax.numpy as jnp, functools, pytest
+
+@pytest.mark.time_budget(0)
+def test_timed():
+    pass
 
 @pytest.mark.compile_budget(1)
 def test_static_keys():
@@ -87,14 +127,35 @@ def test_static_keys():
     x = jnp.ones(3)
     for k in (2, 3, 4):
         scale(k, x)
+
+@pytest.mark.time_budget(0)
+@pytest.mark.compile_budget(0)
+def test_both():
+    jax.monitoring.record_event_duration_secs(
+        "/jax/core/compile/backend_compile_duration", 1.0
+    )
 """
-    result = project('mode = "enforce"', body)
-    result.assert_outcomes(failed=1)
+    out = tmp_path / "budget.json"
+    result = project(f'mode = "{mode}"', body, args=("--budget-json", str(out)))
+    result.assert_outcomes(passed=1, failed=2)
     result.stdout.fnmatch_lines(["*compiled [345] programs*"])
+    data = json.loads(out.read_text())
+    assert {r["nodeid"]: r["passed"] for r in data["records"]} == {
+        "test_demo.py::test_static_keys": mode == "report",
+        "test_demo.py::test_timed": timing == "report",
+        "test_demo.py::test_both": False,
+    }
+    assert data["timing_violations"] == [
+        "test_demo.py::test_both",
+        "test_demo.py::test_timed",
+    ]
+    assert len(data["violations"]) == 4
+    assert any("test_timed: testbudget:" in v for v in data["violations"])
 
 
-def test_module_compile_budget_fails_module_teardown(project):
+def test_module_compile_budget_fails_module_teardown(project, monkeypatch):
     """Fails if a per-module compile budget does not turn into an error."""
+    monkeypatch.setenv("TESTBUDGET_TIMING", "report")
     body = """
 import jax, jax.numpy as jnp
 
@@ -148,9 +209,13 @@ def test_module_compile_seconds_fails_in_enforce_mode(project):
     result.stdout.fnmatch_lines(["*test_demo.py spent 3.5 s compiling 3 programs*"])
 
 
-def test_module_compile_seconds_only_reported_in_report_mode(project):
+@pytest.mark.parametrize("mode", ["report", "enforce"])
+def test_module_compile_seconds_only_reported_in_report_mode(
+    project, monkeypatch, mode
+):
     """Fails if report mode changes the outcome of a compile-seconds violation."""
-    result = project("module_compile_seconds = 1", FAKE_EVENTS)
+    monkeypatch.setenv("TESTBUDGET_TIMING", "report")
+    result = project(f'mode = "{mode}"\nmodule_compile_seconds = 1', FAKE_EVENTS)
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(["*violations=1*", "*over budget:*spent 3.5 s*"])
 
@@ -213,23 +278,39 @@ def test_b():
 """
 
 
-def test_xdist_module_budget_uses_totals_across_workers(project):
+@pytest.mark.parametrize(
+    "module_mode, timing, count_limit, expected",
+    [
+        ("enforce", "report", 1, 1),
+        ("report", "enforce", 1, 1),
+        ("enforce", "report", 2, 0),
+        ("report", "report", 1, 0),
+    ],
+)
+def test_xdist_module_budget_uses_totals_across_workers(
+    project, tmp_path, module_mode, timing, count_limit, expected
+):
     """Fails if a module split over workers is judged on one worker's share."""
     pytest.importorskip("xdist")
-    table = 'mode = "enforce"\nmodule_compile_seconds = 3\nmodule_compile_budget = 1'
-    serial = project(table, SPLIT)
-    serial.assert_outcomes(passed=2, errors=1)
-    split = project(table, SPLIT, args=("-n", "2", "--dist", "load"))
-    assert split.ret != 0
-    split.stdout.fnmatch_lines(
-        [
-            "*over budget:*test_demo.py compiled 2 programs*",
-            "*over budget:*test_demo.py spent 4.0 s compiling 2 programs*",
-        ]
+    table = (
+        f'module_mode = "{module_mode}"\ntiming_mode = "{timing}"\n'
+        f"module_compile_seconds = 3\nmodule_compile_budget = {count_limit}"
     )
-    report = project("module_compile_seconds = 3", SPLIT, args=("-n", "2"))
-    assert report.ret == 0
-    report.stdout.fnmatch_lines(["*violations=1*"])
+    serial = project(table, SPLIT)
+    serial.assert_outcomes(passed=2, errors=expected)
+    out = tmp_path / "budget.json"
+    flags = ("-n", "2", "--dist", "load", "--budget-json", str(out))
+    split = project(table, SPLIT, args=flags)
+    assert split.ret == expected
+    data = json.loads(out.read_text())
+    assert data["timing_mode"] == timing
+    assert data["timing_violations"] == []
+    messages = data["violations"]
+    assert any("test_demo.py spent 4.0 s compiling 2 programs" in m for m in messages)
+    if count_limit == 1:
+        assert any("test_demo.py compiled 2 programs" in m for m in messages)
+    else:
+        assert len(messages) == 1
 
 
 def test_background_cache_load_spanning_a_test_boundary_is_excluded(project):
@@ -404,13 +485,18 @@ def test_unknown_config_key_is_an_error(tmp_path):
         load_config(tmp_path)
 
 
-def test_xdist_workers_are_aggregated(project):
+def test_xdist_workers_are_aggregated(project, tmp_path):
     """Fails if worker results are lost from the controller summary."""
     pytest.importorskip("xdist")
-    body = "def test_a():\n    pass\ndef test_b():\n    pass\n"
-    result = project("", body, args=("-n", "2"))
+    body = "def test_b():\n    pass\ndef test_a():\n    pass\n"
+    out = tmp_path / "budget.json"
+    result = project("unit_s = 0", body, args=("-n", "2", "--budget-json", str(out)))
     result.assert_outcomes(passed=2)
     assert json.loads(project.trend_file.read_text())["tests"] == 2
+    assert json.loads(out.read_text())["timing_violations"] == [
+        "test_demo.py::test_a",
+        "test_demo.py::test_b",
+    ]
 
 
 def _rec(wall, args="x"):
@@ -484,11 +570,22 @@ def test_single_use_fixture_setup_counts_against_its_test(project):
     assert off.ret == 0
 
 
-def test_fixture_charge_only_reported_in_report_mode(project):
-    """Fails if report mode turns a fixture charge into a failing session."""
-    result = project("unit_s = 0.2\ncharge_fixture_setup = true", SINGLE_USE_FIXTURE)
-    assert result.ret == 0
+@pytest.mark.parametrize(
+    "mode, timing, expected", [("enforce", "report", 0), ("report", "enforce", 1)]
+)
+def test_fixture_charge_follows_timing_mode(
+    project, tmp_path, monkeypatch, mode, timing, expected
+):
+    """Fails if fixture charges use the general mode or miss the rerun list."""
+    monkeypatch.setenv("TESTBUDGET_TIMING", timing)
+    out = tmp_path / "budget.json"
+    table = f'mode = "{mode}"\nunit_s = 0.2\ncharge_fixture_setup = true'
+    result = project(table, SINGLE_USE_FIXTURE, args=("--budget-json", str(out)))
+    assert result.ret == expected
     result.stdout.fnmatch_lines(["*violations=1*"])
+    assert json.loads(out.read_text())["timing_violations"] == [
+        "test_demo.py::test_uses_built"
+    ]
 
 
 SHARED_FIXTURE = """
@@ -543,13 +640,19 @@ def test_fixture_pulled_in_by_name_lookup_is_charged(project):
     result.stdout.fnmatch_lines(["*test_uses_outer*'inner'*"])
 
 
-def test_xdist_fixture_charge_fails_the_session(project):
+def test_xdist_fixture_charge_fails_the_session(project, tmp_path):
     """Fails if a fixture charge found on a worker leaves the session green."""
     pytest.importorskip("xdist")
-    table = 'mode = "enforce"\nunit_s = 0.2\ncharge_fixture_setup = true'
-    result = project(table, SINGLE_USE_FIXTURE, args=("-n", "2"))
-    assert result.ret != 0
+    table = 'timing_mode = "enforce"\nunit_s = 0.2\ncharge_fixture_setup = true'
+    out = tmp_path / "budget.json"
+    result = project(
+        table, SINGLE_USE_FIXTURE, args=("-n", "2", "--budget-json", str(out))
+    )
+    assert result.ret == 1
     result.stdout.fnmatch_lines(["*over budget:*with its share of fixture setup*"])
+    assert json.loads(out.read_text())["timing_violations"] == [
+        "test_demo.py::test_uses_built"
+    ]
 
 
 TIER_MARKS = """
@@ -569,8 +672,9 @@ def test_positional_reason():
 """
 
 
-def test_tier_mark_without_reason_is_a_violation(project):
+def test_tier_mark_without_reason_is_a_violation(project, monkeypatch):
     """Fails if a medium mark with no reason passes when reasons are required."""
+    monkeypatch.setenv("TESTBUDGET_TIMING", "report")
     result = project('mode = "enforce"\nrequire_tier_reason = true', TIER_MARKS)
     result.assert_outcomes(passed=2, failed=1)
     result.stdout.fnmatch_lines(["*test_no_reason*medium mark gives no reason*"])
@@ -578,22 +682,23 @@ def test_tier_mark_without_reason_is_a_violation(project):
 
 
 def test_module_mode_reports_while_tests_are_enforced(project):
-    """Fails if module_mode cannot keep module budgets report-only."""
-    table = 'mode = "enforce"\nmodule_mode = "report"\nmodule_compile_seconds = 1'
+    """Fails if module_mode cannot keep module count budgets report-only."""
+    table = 'mode = "enforce"\nmodule_mode = "report"\nmodule_compile_budget = 1'
     result = project(table, FAKE_EVENTS)
     result.assert_outcomes(passed=1)
     assert result.ret == 0
-    result.stdout.fnmatch_lines(["*violations=1*", "*over budget:*spent 3.5 s*"])
-    strict = project('module_mode = "enforce"\nmodule_compile_seconds = 1', FAKE_EVENTS)
+    result.stdout.fnmatch_lines(
+        ["*violations=1*", "*over budget:*compiled 4 programs*"]
+    )
+    strict = project('module_mode = "enforce"\nmodule_compile_budget = 1', FAKE_EVENTS)
     strict.assert_outcomes(passed=1, errors=1)
 
 
-def test_module_mode_must_be_known(tmp_path):
-    """Fails if a misspelt module_mode is accepted silently."""
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.testbudget]\nmodule_mode = "enforced"\n'
-    )
-    with pytest.raises(ValueError, match="module_mode"):
+@pytest.mark.parametrize("key", ["module_mode", "timing_mode"])
+def test_mode_override_must_be_known(tmp_path, key):
+    """Fails if a misspelt mode override is accepted silently."""
+    (tmp_path / "pyproject.toml").write_text(f'[tool.testbudget]\n{key} = "enforced"\n')
+    with pytest.raises(ValueError, match=key):
         load_config(tmp_path)
 
 

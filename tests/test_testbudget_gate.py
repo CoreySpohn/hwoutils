@@ -51,8 +51,10 @@ BASE = baseline.set_execution_baseline(
 
 
 @pytest.fixture
-def gate(tmp_path, capsys):
+def gate(tmp_path, capsys, monkeypatch):
     """Return ``run(summary, wall=..., **flags)`` giving ``(exit_status, text)``."""
+    monkeypatch.delenv("TESTBUDGET_TIMING", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     script = _load_summary_script()
     base_path = tmp_path / "baseline.json"
     baseline.write_baseline(base_path, BASE)
@@ -79,19 +81,49 @@ def test_run_matching_the_baseline_passes(gate):
     assert "cold wall time: 500.0 s (reported only" in text
 
 
-def test_seeded_extra_compiles_fail_the_count_gate(gate):
+@pytest.mark.parametrize("flags", [(), ("--timing", "report")])
+def test_seeded_extra_compiles_fail_the_count_gate(gate, flags):
     """Fails if a numeric static key (40 more unique programs) passes."""
-    status, text = gate(_summary({"a.py": 140, "b.py": 50}))
+    status, text = gate(_summary({"a.py": 140, "b.py": 50}), *flags)
     assert status == 1
     assert "the tier built 190 unique programs, over its limit of 158" in text
     assert "a.py: 100 -> 140 (+40)" in text
 
 
-def test_seeded_slower_execution_fails_the_time_gate(gate):
-    """Fails if execution 2.5 times the baseline passes the 2x gate."""
-    status, text = gate(_summary({"a.py": 100, "b.py": 50}, exec_s=250.0))
-    assert status == 1
-    assert "execution time 250 s" in text
+@pytest.mark.parametrize(
+    "env, flags, expected",
+    [
+        (None, (), 1),
+        ("report", (), 0),
+        ("report", ("--timing", "enforce"), 1),
+        ("enforce", ("--timing", "report"), 0),
+    ],
+)
+def test_seeded_slower_execution_follows_timing_mode(
+    gate, monkeypatch, env, flags, expected
+):
+    """Fails if a 2.5x execution regression is hidden or gated in the wrong mode."""
+    if env:
+        monkeypatch.setenv("TESTBUDGET_TIMING", env)
+    status, text = gate(_summary({"a.py": 100, "b.py": 50}, exec_s=250.0), *flags)
+    assert status == expected
+    assert "2.50 times the baseline" in text
+    if expected:
+        assert "execution time 250 s" in text
+    else:
+        assert "reported only (judged on the cluster)" in text
+        assert "Over the gate" not in text
+
+
+def test_execution_report_keeps_measurements_and_unique_gate():
+    """Fails if disabling execution failures drops ratios or accepts extra programs."""
+    summary = _summary({"a.py": 190}, exec_s=250.0)
+    verdict = baseline.compare(BASE, summary, exec_gate=False)
+    assert verdict.measured["exec_s"] == 250.0
+    assert verdict.measured["exec_base_s"] == 100.0
+    assert verdict.measured["exec_ratio"] == 2.5
+    assert len(verdict.failures) == 1
+    assert "190 unique programs" in verdict.failures[0]
 
 
 def test_execution_within_the_multiple_passes(gate):
@@ -254,8 +286,9 @@ def test_counts_agree_between_cold_and_warm_runs(pytester, tmp_path):
     assert warm["cache_loads"] == 4
 
 
-def test_time_budget_can_exclude_compile_time(pytester, tmp_path):
+def test_time_budget_can_exclude_compile_time(pytester, tmp_path, monkeypatch):
     """Fails if a test over its budget only through backend compile still fails."""
+    monkeypatch.delenv("TESTBUDGET_TIMING", raising=False)
     body = EVENTS.format(events=COLD).replace("0.3", "0.9").replace("0.05", "0.2")
     table = 'mode = "enforce"\nunit_s = 0.45\nexclude_compile_time = true'
     result, _ = _budget_run(pytester, tmp_path, body, table=table)
