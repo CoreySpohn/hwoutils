@@ -126,9 +126,11 @@ background thread, which the plugin does not clean up.
 The summary line ends with `compile_s=`, and `--budget-report` lists compile
 count and seconds per module, top ten by seconds.
 
-- `@pytest.mark.compile_budget(n)` fails a test that compiles more than `n`
-  programs. Use it as a cache-hit test: call a jitted entry point with two
-  value-different objects and require one compile.
+- `@pytest.mark.compile_budget(n)` fails a test that builds more than `n`
+  programs, counting programs compiled and programs loaded from the persistent
+  compilation cache, so a cold and a warm cache give the same verdict. Use it as
+  a cache-hit test: call a jitted entry point with two value-different objects
+  and require one program.
 - `module_compile_budget` and `module_compile_budget_by_file` cap the programs
   a test module compiles or loads from the persistent compilation cache. A
   cache load counts as a program, so the count is the same with a warm or a
