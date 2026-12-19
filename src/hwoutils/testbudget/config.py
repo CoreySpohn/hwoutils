@@ -8,6 +8,21 @@ from pathlib import Path
 MODES = ("report", "enforce")
 
 
+def timing_mode_from_env() -> str:
+    """Read the timing override shared by pytest and the CI summary.
+
+    Returns:
+        The selected mode or an empty string when unset.
+
+    Raises:
+        ValueError: If a nonempty value is not a known mode.
+    """
+    timing = os.environ.get("TESTBUDGET_TIMING", "")
+    if timing and timing not in MODES:
+        raise ValueError(f"TESTBUDGET_TIMING must be one of {MODES}, got {timing!r}")
+    return timing
+
+
 @dataclass(frozen=True)
 class BudgetConfig:
     """Budgets and switches; every field maps to a ``[tool.testbudget]`` key.
@@ -36,9 +51,7 @@ class BudgetConfig:
             Zero disables the check. The value is used as written: the plugin
             applies no scale factor to any budget.
         module_compile_seconds_by_file: Per-file overrides keyed by file name.
-        module_mode: Mode for the module compile budgets only. Empty follows
-            ``mode``, so a library can enforce its test budgets while it
-            measures new module budgets in report mode.
+        module_mode: Mode for module compile counts. Empty follows ``mode``.
         charge_fixture_setup: Judge each test on its call time plus the setup
             time of the fixtures it uses: all of a function-scoped fixture's
             setup and an equal share of a wider-scoped fixture's setup among
@@ -59,6 +72,9 @@ class BudgetConfig:
         trend: Append a session summary line to the trend file.
         trend_file: Trend file path. ``TESTBUDGET_TREND_FILE`` overrides it.
             Empty means ``~/hwo-data/testbudget/<library>.jsonl``.
+        timing_mode: Mode for tier time, fixture charges and module compile
+            seconds. Empty follows ``mode``. ``TESTBUDGET_TIMING`` and then
+            ``--testbudget-timing`` override it.
     """
 
     library: str = ""
@@ -83,6 +99,7 @@ class BudgetConfig:
     compile_cache_dir: str = ".jax_cache"
     trend: bool = True
     trend_file: str = ""
+    timing_mode: str = ""
 
     def tier_budget_s(self, tier: str) -> float:
         """Return the call-time budget for a tier name.
@@ -96,12 +113,20 @@ class BudgetConfig:
         return {"unit": self.unit_s, "medium": self.medium_s, "slow": self.slow_s}[tier]
 
     def module_enforced(self) -> bool:
-        """Return whether module compile budgets fail the session.
+        """Return whether module compile counts can fail the session.
 
         Returns:
-            True when the module compile budgets are in ``enforce`` mode.
+            True when the module compile counts are in ``enforce`` mode.
         """
         return (self.module_mode or self.mode) == "enforce"
+
+    def timing_enforced(self) -> bool:
+        """Return whether time budgets can fail a test or the session.
+
+        Returns:
+            True when the time budgets are in ``enforce`` mode.
+        """
+        return (self.timing_mode or self.mode) == "enforce"
 
     def ceiling_gb(self, tier: str) -> float:
         """Return the resident-size ceiling that applies while a tier runs.
@@ -170,11 +195,15 @@ def load_config(root: Path) -> BudgetConfig:
         raise ValueError(
             f"[tool.testbudget] mode must be one of {MODES}, got {cfg.mode!r}"
         )
-    if cfg.module_mode not in ("", *MODES):
-        raise ValueError(
-            f"[tool.testbudget] module_mode must be empty or one of {MODES}, "
-            f"got {cfg.module_mode!r}"
-        )
+    for key, value in (
+        ("module_mode", cfg.module_mode),
+        ("timing_mode", cfg.timing_mode),
+    ):
+        if value not in ("", *MODES):
+            raise ValueError(
+                f"[tool.testbudget] {key} must be empty or one of {MODES}, "
+                f"got {value!r}"
+            )
     if not cfg.library:
         cfg = BudgetConfig(**{**data, "library": project_name or Path(root).name})
     return cfg
