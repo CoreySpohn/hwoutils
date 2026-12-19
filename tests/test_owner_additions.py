@@ -26,23 +26,14 @@ def test_lightweight_imports_and_modified_julian_dates():
     assert const.AB_ZERO_POINT_JY == conv.AB_ZERO_POINT_JY
     jd = np.array([2400000.5, 2451545.0, 2460000.75])
     expected = np.array([0.0, 51544.5, 60000.25])
-    np.testing.assert_array_equal(conv.jd_to_mjd(jd), expected)
     np.testing.assert_array_equal(conv.mjd_to_jd(expected), jd)
-    assert conv.jd_to_mjd(const.J2000_JD) == 51544.5
+    assert conv.mjd_to_jd(51544.5) == const.J2000_JD
     import hwoutils
 
     assert set(hwoutils.__all__) <= set(dir(hwoutils))
     assert callable(hwoutils.enable_x64)
     assert callable(hwoutils.set_host_device_count)
     assert callable(hwoutils.set_platform)
-
-
-@pytest.mark.float64_only(
-    reason="JAX Modified Julian Date reference includes a quarter day"
-)
-def test_jit_jd_to_mjd_preserves_fractional_days():
-    jd = jnp.array([2400000.5, 2451545.0, 2460000.75])
-    np.testing.assert_array_equal(jax.jit(conv.jd_to_mjd)(jd), [0.0, 51544.5, 60000.25])
 
 
 @pytest.mark.float64_only(reason="Planck reference values and finite differences")

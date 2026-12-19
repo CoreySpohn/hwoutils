@@ -16,8 +16,12 @@ from jax import Array, lax
 # ---------------------------------------------------------------------------
 
 
+# Default padding per side of the shifts and shears, as a fraction of the height.
+_DEFAULT_PAD_FACTOR = 1.5
+
+
 def get_pad_info(image, pad_factor):
-    """Compute padding sizes for FFT shift operations.
+    """Compute the padding per side for FFT shift operations.
 
     Args:
         image: 2D input image (JAX or NumPy array).
@@ -25,13 +29,9 @@ def get_pad_info(image, pad_factor):
             For example, 1.5 adds 150% per side, giving width 4N for even N.
 
     Returns:
-        Tuple of (n_pixels_orig, n_pad, img_edge, n_pixels_final).
+        The number of padded pixels on each side, ``int(pad_factor * N)``.
     """
-    n_pixels_orig = image.shape[0]
-    n_pad = int(pad_factor * n_pixels_orig)
-    img_edge = n_pad + n_pixels_orig
-    n_pixels_final = n_pixels_orig + 2 * n_pad
-    return n_pixels_orig, n_pad, img_edge, n_pixels_final
+    return int(pad_factor * image.shape[0])
 
 
 def _reduce_float_shift(shift_pixels, n, xp):
@@ -68,6 +68,33 @@ def _jax_phase_ramp(n, shift_pixels, real_dtype):
     return jnp.exp(-2j * jnp.pi * freqs * shift_pixels)
 
 
+def _fft_shift_axis(image, shift_pixels, axis, pad_factor=_DEFAULT_PAD_FACTOR):
+    """Shift an image along one axis by a Fourier phase ramp (JAX, no clamp).
+
+    Pads each side by ``pad_factor`` times the height, shifts, and crops back.
+    A zero ``pad_factor`` shifts an already padded array in place.
+    """
+    n_pad = get_pad_info(image, pad_factor)
+    pad_val = jnp.zeros((), dtype=image.dtype)
+    padded = lax.pad(image, pad_val, [(n_pad, n_pad, 0), (n_pad, n_pad, 0)])
+    padded = jnp.fft.fft(padded, axis=axis)
+
+    phase_ramp = _jax_phase_ramp(padded.shape[axis], shift_pixels, padded.real.dtype)
+    padded = padded * (phase_ramp if axis == 1 else phase_ramp[:, None])
+
+    padded = jnp.fft.ifft(padded, axis=axis)
+    if not jnp.iscomplexobj(image):
+        padded = jnp.real(padded)
+    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+
+
+def _fft_shift_clamped(image, shift_pixels, axis, clamp):
+    if clamp and jnp.iscomplexobj(image):
+        raise TypeError("Cannot clamp a complex image; use clamp=False.")
+    image = _fft_shift_axis(image, shift_pixels, axis)
+    return jnp.maximum(image, 0.0) if clamp else image
+
+
 def fft_shift_x(image, shift_pixels, clamp=True):
     """Apply a Fourier shift along the x-axis (JAX, JIT-compatible).
 
@@ -87,25 +114,7 @@ def fft_shift_x(image, shift_pixels, clamp=True):
     Raises:
         TypeError: If clamp is True and image is complex.
     """
-    if clamp and jnp.iscomplexobj(image):
-        raise TypeError("Cannot clamp a complex image; use clamp=False.")
-    _n_pixels_orig, n_pad, _img_edge, _n_pixels_final = get_pad_info(image, 1.5)
-
-    pad_val = jnp.zeros((), dtype=image.dtype)
-    padded = lax.pad(image, pad_val, [(n_pad, n_pad, 0), (n_pad, n_pad, 0)])
-    padded = jnp.fft.fft(padded, axis=1)
-
-    phase_ramp = _jax_phase_ramp(padded.shape[1], shift_pixels, padded.real.dtype)
-    padded = padded * phase_ramp
-
-    padded = jnp.fft.ifft(padded, axis=1)
-    if not jnp.iscomplexobj(image):
-        padded = jnp.real(padded)
-    image = padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
-
-    if clamp:
-        return jnp.maximum(image, 0.0)
-    return image
+    return _fft_shift_clamped(image, shift_pixels, 1, clamp)
 
 
 def fft_shift_y(image, shift_pixels, clamp=True):
@@ -127,25 +136,7 @@ def fft_shift_y(image, shift_pixels, clamp=True):
     Raises:
         TypeError: If clamp is True and image is complex.
     """
-    if clamp and jnp.iscomplexobj(image):
-        raise TypeError("Cannot clamp a complex image; use clamp=False.")
-    _n_pixels_orig, n_pad, _img_edge, _n_pixels_final = get_pad_info(image, 1.5)
-
-    pad_val = jnp.zeros((), dtype=image.dtype)
-    padded = lax.pad(image, pad_val, [(n_pad, n_pad, 0), (n_pad, n_pad, 0)])
-    padded = jnp.fft.fft(padded, axis=0)
-
-    phase_ramp = _jax_phase_ramp(padded.shape[0], shift_pixels, padded.real.dtype)
-    padded = padded * phase_ramp[:, None]
-
-    padded = jnp.fft.ifft(padded, axis=0)
-    if not jnp.iscomplexobj(image):
-        padded = jnp.real(padded)
-    image = padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
-
-    if clamp:
-        return jnp.maximum(image, 0.0)
-    return image
+    return _fft_shift_clamped(image, shift_pixels, 0, clamp)
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +161,7 @@ def fft_shift_1d(image, shift_pixels, axis):
     Returns:
         Shifted image with same shape as input.
     """
-    _, n_pad, _, _ = get_pad_info(image, 1.5)
+    n_pad = get_pad_info(image, _DEFAULT_PAD_FACTOR)
     padded = np.pad(image, n_pad, mode="constant")
     padded = np.fft.fft(padded, axis=axis)
 
@@ -232,7 +223,7 @@ def fft_shift(image, x=0, y=0):
 # ---------------------------------------------------------------------------
 
 
-def fft_shear_setup(image, pad_factor=1.5):
+def fft_shear_setup(image, pad_factor=_DEFAULT_PAD_FACTOR):
     """Precompute per-axis Fourier frequencies and center distances for shears.
 
     Frequencies use native FFT ordering. A horizontal shear pairs column
@@ -249,7 +240,7 @@ def fft_shear_setup(image, pad_factor=1.5):
     """
     if pad_factor < 0:
         raise ValueError("pad_factor must be nonnegative")
-    _, n_pad, _, _ = get_pad_info(image, pad_factor)
+    n_pad = get_pad_info(image, pad_factor)
     ny, nx = (size + 2 * n_pad for size in image.shape)
     dtype = jnp.result_type(image.real.dtype, jnp.float32)
     x_freqs = jnp.fft.fftfreq(nx, dtype=dtype)[None, :]
@@ -259,7 +250,7 @@ def fft_shear_setup(image, pad_factor=1.5):
     return x_freqs, x_dists, y_freqs, y_dists
 
 
-def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=1.5):
+def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=_DEFAULT_PAD_FACTOR):
     """Shear an image along the x-axis via a Fourier-domain phase ramp.
 
     Args:
@@ -274,7 +265,7 @@ def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=1.5):
         taken after inversion, choosing the cosine interpolant at the even
         grid's Nyquist frequency. Complex input retains its imaginary part.
     """
-    _, n_pad, _, _ = get_pad_info(image, pad_factor)
+    n_pad = get_pad_info(image, pad_factor)
     padded = jnp.pad(image, n_pad, mode="constant")
     padded = jnp.fft.fft(padded, axis=1)
     padded = jnp.exp(-2j * jnp.pi * shear_factor * x_freqs * x_dists) * padded
@@ -284,7 +275,7 @@ def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=1.5):
     return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
 
 
-def fft_shear_y(image, shear_factor, y_freqs, y_dists, pad_factor=1.5):
+def fft_shear_y(image, shear_factor, y_freqs, y_dists, pad_factor=_DEFAULT_PAD_FACTOR):
     """Shear an image along the y-axis via a Fourier-domain phase ramp.
 
     Args:
@@ -298,7 +289,7 @@ def fft_shear_y(image, shear_factor, y_freqs, y_dists, pad_factor=1.5):
         Sheared image, same shape as input. Real input uses the same Nyquist
         cosine convention as ``fft_shear_x``.
     """
-    _, n_pad, _, _ = get_pad_info(image, pad_factor)
+    n_pad = get_pad_info(image, pad_factor)
     padded = jnp.pad(image, n_pad, mode="constant")
     padded = jnp.fft.fft(padded, axis=0)
     padded = jnp.exp(-2j * jnp.pi * shear_factor * y_freqs * y_dists) * padded

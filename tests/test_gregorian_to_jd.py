@@ -87,14 +87,6 @@ class TestGregorianToJd:
             assert mar1 - feb29 == 1.0
             assert mar1 - feb28 == 2.0
 
-    def test_year_length(self):
-        """January-to-January differences agree with days_in_year."""
-        years = jnp.arange(1582, 2401)
-        lengths = conv.gregorian_to_jd(years + 1, 1, 1) - conv.gregorian_to_jd(
-            years, 1, 1
-        )
-        assert jnp.array_equal(lengths, conv.days_in_year(years))
-
     def test_vectorized_inputs(self):
         """Arrays of mixed dates produce exactly the scalar conversion values."""
         dates = [(1582, 10, 15.0), (1900, 3, 1.25), (2000, 2, 29.5), (2024, 1, 1.75)]

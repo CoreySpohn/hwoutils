@@ -23,14 +23,96 @@ flag = cfg.x64_enabled
 cfg.update("jax_enable_x64", True)
 cfg.read("jax_enable_x64")
 cfg.update(name="jax_enable_x64", val=True)
-with wide():  # precision-ok: host-only conversion
+with wide():  # precision-ok: PREC-14 host-only conversion
     pass
-with wide():
+with wide(False):
     pass
 set_x64()
 flag = os.environ.get("JAX_ENABLE_X64")
 """,
-            ["x64-flag"] * 7,
+            ["x64-flag"] * 4 + ["waiver-id"] + ["enable-x64"] * 3 + ["x64-flag"],
+        ),
+        (
+            "src/example.py",
+            """
+import jax
+from jax.experimental import enable_x64
+import hwoutils
+a = jax.experimental.enable_x64()
+b = enable_x64()
+c = hwoutils.enable_x64()
+d = jax.enable_x64(False)
+""",
+            ["enable-x64"] * 4,
+        ),
+        (
+            "src/example.py",
+            """
+import functools
+import importlib
+import jax
+a = getattr(jax, "enable_x64")()
+f = jax.enable_x64
+with f():
+    pass
+p = functools.partial(jax.enable_x64)
+fn = jax.config.update
+fn("jax_enable_x64", True)
+b = importlib.import_module("jax").enable_x64()
+jax.config.update("jax_default_dtype_bits", "64")
+with jax.experimental.disable_x64():
+    pass
+key = "jax_enable_x64"
+jax.config.update(key, True)
+""",
+            ["enable-x64"] * 3 + ["x64-flag", "enable-x64", "x64-flag", "enable-x64"],
+        ),
+        (
+            "src/example.py",
+            """
+import jax
+with jax.enable_x64():  # precision-ok: PREC-3 x
+    pass
+""",
+            ["waiver-id", "enable-x64"],
+        ),
+        (
+            "src/example.py",
+            """
+import jax.numpy as jnp
+a = jnp.ones(1, dtype="float64")
+b = jnp.dtype("float64")
+c = jnp.ones(1).astype("complex128")
+d = jnp.ones(1, jnp.double)
+e = jnp.float64(1.0)
+f = jnp.complex128(1.0)
+W = jnp.float64
+g = jnp.ones(1, dtype=W)
+h = jnp.ones(1, dtype=jnp.float64 if a else jnp.float32)
+ok = jnp.ones(1, dtype="float32")
+note = "float64"
+""",
+            ["jnp-dtype"] * 8,
+        ),
+        (
+            "src/example.py",
+            """
+import jax.numpy as jnp
+a = jnp.ones(1)  # precision-ok: PREC-3 nothing to waive here
+b = jnp.ones(1, dtype=jnp.float64)  # precision-ok: PREC-3 host table, never traced
+""",
+            ["waiver-unused"],
+        ),
+        (
+            "src/hwoutils/testing/precision.py",
+            """
+import jax
+from hwoutils.precision import enable_x64
+enable_x64(True, use_env=False)
+with jax.enable_x64():
+    pass
+""",
+            [],
         ),
         (
             "src/hwoutils/precision.py",
@@ -71,6 +153,40 @@ def conditional_cast(x, condition):
     return x.astype(float)
 """,
             ["jnp-dtype"] * 8,
+        ),
+        (
+            "src/example.py",
+            """
+import jax.numpy as jnp
+ok = jnp.ones(1, dtype=jnp.float64)  # precision-ok: PREC-3 host table, never traced
+bare = jnp.ones(1, dtype=float)  # precision-ok: host table
+empty = jnp.ones(1, dtype=float)  # precision-ok: PREC-3
+wrong = jnp.ones(1, dtype=float)  # precision-ok: PREC-12 host table
+other = jnp.ones(1, dtype=float)  # precision-ok: PREC-99 host table
+""",
+            [
+                "waiver-grammar",
+                "jnp-dtype",
+                "waiver-grammar",
+                "jnp-dtype",
+                "waiver-id",
+                "jnp-dtype",
+                "waiver-id",
+                "jnp-dtype",
+            ],
+        ),
+        (
+            "src/example.py",
+            """
+import jax
+import jax.numpy as jnp
+a = jax.config.x64_enabled  # precision-ok: PREC-1 lane setup
+b = jnp.allclose(a, 1)  # precision-ok: PREC-13 defaults are fine here
+c = solve(atol=1e-8)  # precision-ok: PREC-12 tiny but physical
+""",
+            ["waiver-id", "x64-flag"] * 1
+            + ["waiver-id", "default-close"]
+            + ["waiver-id", "small-tolerance"],
         ),
         (
             "src/example.py",
@@ -124,7 +240,16 @@ def fixture(monkeypatch):
 def helper():
     jax.config.update("jax_enable_x64", False)  # precision-ok: subprocess case
 """,
-            ["test-x64", "test-x64"],
+            ["test-x64", "test-x64", "waiver-grammar", "test-x64"],
+        ),
+        (
+            "tests/conftest.py",
+            """
+import jax
+def helper():
+    jax.config.update("jax_enable_x64", False)  # precision-ok: PREC-17 lane setup
+""",
+            ["waiver-id", "test-x64"],
         ),
     ],
 )
@@ -142,7 +267,7 @@ def test_cli_modes_and_inline_waiver(tmp_path):
     file.parent.mkdir()
     file.write_text(
         "import jax.numpy as jnp\n"
-        "a = jnp.ones(1, dtype=float)  # precision-ok: host-only adapter\n"
+        "a = jnp.ones(1, dtype=float)  # precision-ok: PREC-3 host-only adapter\n"
         "b = jnp.ones(1, dtype=float)  # precision-ok:\n"
         "c = jnp.ones(1, dtype=float)\n"
         'note = "# precision-ok: inside a string"\n'
@@ -154,6 +279,8 @@ def test_cli_modes_and_inline_waiver(tmp_path):
     assert f"{file}:3: jnp-dtype" in output
     assert f"{file}:4: jnp-dtype" in output
     assert f"{file}:2:" not in output
+    assert f"{file}:5:" not in output
+    assert "# precision-ok: PREC-<n> <condition>" in output
     enforced = subprocess.run(
         [hook, "--enforce", str(file)], capture_output=True, text=True
     )

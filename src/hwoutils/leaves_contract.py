@@ -1,4 +1,4 @@
-"""Pytest plugin: record the leaf-rule violations of every Module a suite builds.
+"""Pytest plugin: refuse the leaf-rule violations of every Module a suite builds.
 
 Load it from a library's ``tests/conftest.py``::
 
@@ -13,12 +13,13 @@ rule: a NumPy leaf, a Python number, a weakly typed array, an unsupported
 floating dtype, or mixed working precision. Nested Modules are checked when
 they are built, not again inside their parent.
 
-The check records and never raises: a raise inside construction would be
-swallowed by a library ``try/except`` or matched by ``pytest.raises``. This
-version reports only. The terminal summary lists each violating field once
-with the number of constructions; ``--leaf-report PATH`` also writes every
-record and the concrete classes no test built as JSON (one file per xdist
-worker, suffixed with the worker id).
+A violation raises :class:`LeafContractError` from the construction. Because a
+library ``try/except`` can swallow that error, the plugin also records every
+violation against the running test and fails the test at its report when it
+would otherwise pass. The terminal summary lists each violating field once with
+the number of constructions; ``--leaf-report PATH`` also writes every record and
+the concrete classes no test built as JSON (one file per xdist worker, suffixed
+with the worker id).
 
 The library under test is the ``leaf_contract_packages`` ini option, or the
 ``[project] name`` of the root ``pyproject.toml`` when that is unset.
@@ -29,7 +30,7 @@ import json
 import os
 import tomllib
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import equinox as eqx
@@ -38,6 +39,10 @@ import pytest
 from hwoutils.leaves import _check, is_owned
 
 _KEY = "leaf-contract"
+
+
+class LeafContractError(TypeError):
+    """A Module of the library under test was built with a leaf the rule refuses."""
 
 
 def pytest_addoption(parser):
@@ -115,7 +120,7 @@ def _name(cls) -> str:
 
 
 class LeafContract:
-    """Records leaf-rule violations by test and by class field."""
+    """Refuses leaf-rule violations and records them by test and by class field."""
 
     def __init__(self, packages: frozenset[str], report_path: str | None):
         """Start an empty record.
@@ -130,6 +135,7 @@ class LeafContract:
         self.by_test = defaultdict(list)
         self.by_field = Counter()
         self.errors = Counter()
+        self.seen = Counter()
         self.constructed = set()
         self._previous = None
         self._installed = False
@@ -158,22 +164,32 @@ class LeafContract:
         self._installed = False
 
     def record(self, module) -> None:
-        """Check one constructed Module and record what it breaks; never raise.
+        """Check one constructed Module, record what it breaks and refuse it.
 
         Args:
             module: The Module just constructed.
+
+        Raises:
+            LeafContractError: If a field breaks the leaf rule.
         """
         try:
             if not is_owned(module, self.packages):
                 return
             cls = type(module)
             self.constructed.add(cls)
-            for v in _check(module, lambda _: False, (), report_mixed=True):
-                entry = (_name(cls), v.path, v.type, v.dtype, v.reason)
-                self.by_field[entry] += 1
-                self.by_test[self.current].append(entry)
+            found = [
+                (_name(cls), v.path, v.type, v.dtype, v.reason)
+                for v in _check(module, lambda _: False, (), report_mixed=True)
+            ]
         except Exception as error:
             self.errors[f"{type(error).__name__}: {error}"] += 1
+            return
+        for entry in found:
+            self.by_field[entry] += 1
+            self.by_test[self.current].append(entry)
+        if found:
+            lines = "\n".join("  " + " ".join(map(str, entry[1:])) for entry in found)
+            raise LeafContractError(f"{found[0][0]} breaks the leaf rule:\n{lines}")
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_protocol(self, item, nextitem) -> Iterator[None]:
@@ -190,20 +206,28 @@ class LeafContract:
         yield
         self.current = "<between tests>"
 
-    def pytest_runtest_makereport(self, item, call) -> None:
-        """Attach the test's violations to its report, without changing it.
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_makereport(self, item, call) -> Generator[None, object, object]:
+        """Fail a phase that built a violating Module, even if a caller swallowed it.
 
         Args:
             item: The test item.
             call: The call information.
+
+        Returns:
+            The report, failed when the phase built a refused Module.
         """
-        found = self.by_test.get(item.nodeid)
-        if call.when == "teardown" and found:
-            item.add_report_section(
-                "teardown",
-                "leaf contract",
-                "\n".join(" ".join(map(str, entry)) for entry in sorted(set(found))),
+        report = yield
+        found = self.by_test.get(item.nodeid, [])
+        fresh = found[self.seen[item.nodeid] :]
+        self.seen[item.nodeid] = len(found)
+        if fresh and report.passed:
+            report.outcome = "failed"
+            report.longrepr = (
+                "leaf contract: a Module was built with a refused leaf\n"
+                + ("\n".join(" ".join(map(str, entry)) for entry in sorted(set(fresh))))
             )
+        return report
 
     def unconstructed(self) -> list[str]:
         """Concrete Module classes of the library that nothing built.
@@ -254,7 +278,7 @@ class LeafContract:
         if not self._installed and not self.by_field:
             return
         write = terminalreporter.write_line
-        terminalreporter.section("leaf contract (report only)")
+        terminalreporter.section("leaf contract")
         classes = {entry[0] for entry in self.by_field}
         write(
             f"{len(self.by_field)} violating fields in {len(classes)} classes; "

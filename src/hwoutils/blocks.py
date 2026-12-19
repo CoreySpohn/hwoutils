@@ -17,16 +17,29 @@ The node's library declares the tie and the host checks it, so neither names the
 other. The module knows no domain: orbit, disk and composition blocks subclass
 :class:`AbstractBlock` in the libraries that own them. Needs the ``hwoutils[jax]``
 extra.
+
+:class:`Tie` is the one concrete block here: it writes one value to several leaves of
+equal shape, so a fit frees them as one.
 """
 
 from abc import abstractmethod
 from collections.abc import Iterable, Mapping
+from typing import NamedTuple
 
 import equinox as eqx
+import jax
+import jax.numpy as jnp
 from jax import Array
 from jax.typing import ArrayLike
 
-from hwoutils.model_paths import ancestors, join, paths_overlap
+from hwoutils.leaves import is_traced
+from hwoutils.model_paths import (
+    ancestors,
+    canonical_path,
+    join,
+    paths_overlap,
+    resolve,
+)
 
 
 class AbstractBlock(eqx.Module):
@@ -54,6 +67,10 @@ class AbstractBlock(eqx.Module):
     (nested sampling, low-discrepancy sequences): :attr:`unit_size` is the number of
     cube coordinates and :meth:`from_unit` the map. A block without one keeps the
     defaults, ``unit_size`` of ``None`` and a refusing ``from_unit``.
+
+    A block with a Gaussian density may also offer :meth:`coloured`, an affine map
+    from standard normal coordinates to the coordinates of :meth:`log_prob`.
+    A host can check :attr:`has_colouring` before using the map.
 
     Attributes:
         owns: Path of the owned node; the key of the block's entry in a fit.
@@ -94,6 +111,11 @@ class AbstractBlock(eqx.Module):
         The number of unit-cube coordinates :meth:`from_unit` consumes.
         """
         return None
+
+    @property
+    def has_colouring(self) -> bool:
+        """Whether the block supplies :meth:`coloured`. False by default."""
+        return False
 
     @abstractmethod
     def forward(self, x: dict[str, ArrayLike], model) -> dict[str, object]:
@@ -172,6 +194,28 @@ class AbstractBlock(eqx.Module):
         """
         raise NotImplementedError(f"{type(self).__name__} has no unit-cube map")
 
+    def coloured(self, u: dict[str, ArrayLike], model) -> dict[str, Array]:
+        """Map standard normal coordinates to the block's Gaussian prior.
+
+        The map is ``mean + L @ u`` in flattened coordinates, where ``L @ L.T``
+        is the prior covariance. Blocks that provide it also set
+        :attr:`has_colouring` to true.
+
+        Args:
+            u: Standard normal coordinates, one array per name in
+                ``coordinate_names`` with the shape of the corresponding coordinate.
+            model: The model whose paths the block reads.
+
+        Returns:
+            A mapping with the same names and shapes as ``u``.
+
+        Raises:
+            NotImplementedError: The block has no Gaussian colouring map.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} has no Gaussian colouring map"
+        )
+
     @abstractmethod
     def same_layout(self, other) -> bool:
         """Whether ``other`` is equal to this block in everything but the law.
@@ -204,8 +248,31 @@ class AbstractBlock(eqx.Module):
         """
 
 
+class _CanonicalBlock(NamedTuple):
+    key: str
+    owns: str
+    writes: tuple[tuple[str, str], ...]
+    reads: tuple[str, ...]
+
+
+def _canonical_blocks(blocks, model):
+    normalized = [
+        (
+            key,
+            _CanonicalBlock(
+                canonical_path(model, key),
+                canonical_path(model, block.owns),
+                tuple((path, canonical_path(model, path)) for path in block.writes),
+                tuple(canonical_path(model, path) for path in block.reads),
+            ),
+        )
+        for key, block in blocks.items()
+    ]
+    return dict(normalized)
+
+
 def check_writers(
-    blocks: Mapping[str, AbstractBlock], leaf_paths: Iterable[str] = ()
+    blocks: Mapping[str, AbstractBlock], leaf_paths: Iterable[str] = (), *, model=None
 ) -> None:
     """Refuse two writers of one path.
 
@@ -215,35 +282,49 @@ def check_writers(
     Args:
         blocks: Mapping from block key to block.
         leaf_paths: Model paths written by free leaf laws.
+        model: Optional model used to resolve aliases before comparing paths.
 
     Raises:
         ValueError: Naming the path and both writers when a block's key is not its
             owned path, two blocks write overlapping paths, or a leaf law overlaps a
             path a block writes.
     """
-    writers: list[tuple[str, str]] = []
+    normalized = _canonical_blocks(blocks, model) if model is not None else {}
+    leaves = tuple(
+        (path, canonical_path(model, path) if model is not None else path)
+        for path in leaf_paths
+    )
+    writers: list[tuple[str, str, str]] = []
     for key, block in blocks.items():
-        if key != block.owns:
+        entry = normalized.get(key)
+        lookup, owns = (key, block.owns) if entry is None else (entry.key, entry.owns)
+        if lookup != owns:
             raise ValueError(
                 f"block entry {key!r} must be keyed by the path it owns, {block.owns!r}"
             )
-        writers.extend((path, f"block {key!r}") for path in block.writes)
-    writers.extend((path, f"free leaf {path!r}") for path in leaf_paths)
-    for i, (path_a, who_a) in enumerate(writers):
-        for path_b, who_b in writers[i + 1 :]:
-            if who_a != who_b and paths_overlap(path_a, path_b):
-                raise ValueError(
-                    f"path {path_a!r} has two writers: {who_a} and {who_b}"
-                )
+        writes = (
+            ((path, path) for path in block.writes) if entry is None else entry.writes
+        )
+        writers.extend(
+            (path, canonical, f"block {key!r}") for path, canonical in writes
+        )
+    writers.extend(
+        (path, canonical, f"free leaf {path!r}") for path, canonical in leaves
+    )
+    for i, (path, a, who_a) in enumerate(writers):
+        for _, b, who_b in writers[i + 1 :]:
+            if who_a != who_b and paths_overlap(a, b):
+                raise ValueError(f"path {path!r} has two writers: {who_a} and {who_b}")
 
 
-def block_order(blocks: Mapping[str, AbstractBlock]) -> tuple[str, ...]:
+def block_order(blocks: Mapping[str, AbstractBlock], *, model=None) -> tuple[str, ...]:
     """Keys ordered so each block runs after the blocks that write what it reads.
 
     The order is stable (ties keep the mapping's order).
 
     Args:
         blocks: Mapping from block key to block.
+        model: Optional model used to resolve aliases before comparing paths.
 
     Returns:
         The keys of ``blocks`` in an order where every writer of a path comes before
@@ -253,14 +334,21 @@ def block_order(blocks: Mapping[str, AbstractBlock]) -> tuple[str, ...]:
         ValueError: If the blocks read each other's writes in a cycle.
     """
     keys = list(blocks)
+    if model is None:
+        writes = {key: block.writes for key, block in blocks.items()}
+        reads = {key: block.reads for key, block in blocks.items()}
+    else:
+        normalized = _canonical_blocks(blocks, model)
+        writes = {
+            key: tuple(path for _, path in entry.writes)
+            for key, entry in normalized.items()
+        }
+        reads = {key: entry.reads for key, entry in normalized.items()}
     after = {
         k: {
             j
             for j in keys
-            if j != k
-            and any(
-                paths_overlap(w, r) for w in blocks[j].writes for r in blocks[k].reads
-            )
+            if j != k and any(paths_overlap(w, r) for w in writes[j] for r in reads[k])
         }
         for k in keys
     }
@@ -300,27 +388,47 @@ def check_ties(
     Raises:
         ValueError: Naming the path, the derived field and the way out.
     """
-    reads = reads or {}
-    touched = {key: (*paths, *reads.get(key, ())) for key, paths in writes.items()}
-    for path in (p for paths in writes.values() for p in paths):
+
+    def normalize(path):
+        return canonical_path(model, path) if model is not None else path
+
+    written = [
+        (key, tuple((path, normalize(path)) for path in paths))
+        for key, paths in writes.items()
+    ]
+    reading = [
+        (key, tuple(normalize(path) for path in paths))
+        for key, paths in (reads or {}).items()
+    ]
+    canonical_reads = dict(reading)
+    write_paths = {key: tuple(path for _, path in paths) for key, paths in written}
+    touched = {
+        key: (*paths, *canonical_reads.get(key, ()))
+        for key, paths in write_paths.items()
+    }
+    for path, canonical in (pair for _, paths in written for pair in paths):
         for prefix, node in ancestors(model, path):
             for derived, sources in getattr(node, "tied_fields", {}).items():
                 target = join(prefix, derived)
-                if len(path) > len(target) and paths_overlap(path, target):
+                target_path = normalize(target)
+                if len(canonical) > len(target_path) and paths_overlap(
+                    canonical, target_path
+                ):
                     raise ValueError(
                         f"free path {path!r} lies inside {target!r}, whose fields "
                         f"are tied together: free it through a block at {target!r}"
                     )
                 for source in (join(prefix, s) for s in sources):
-                    if not paths_overlap(path, source):
+                    source_path = normalize(source)
+                    if not paths_overlap(canonical, source_path):
                         continue
                     covered = any(
                         any(
-                            paths_overlap(w, target) and len(w) <= len(target)
-                            for w in writes[key]
+                            paths_overlap(w, target_path) and len(w) <= len(target_path)
+                            for w in paths
                         )
-                        and any(paths_overlap(t, source) for t in touched[key])
-                        for key in writes
+                        and any(paths_overlap(t, source_path) for t in touched[key])
+                        for key, paths in write_paths.items()
                     )
                     if not covered:
                         raise ValueError(
@@ -328,3 +436,181 @@ def check_ties(
                             f"entry that reads it writes: add a block that writes "
                             f"{target!r} from {source!r}"
                         )
+
+
+class Tie(AbstractBlock):
+    """One free value written to several leaves of equal shape.
+
+    The single coordinate ``value`` is the value of the leaf at ``owns``; ``forward``
+    writes it to ``owns`` and to every path in ``also``. A fit that frees a tie frees
+    one value, so the leaves cannot drift apart and a second free entry on any of the
+    paths is refused as a second writer. The density is ``law`` evaluated at the value,
+    summed over the leaf.
+
+    ``law`` is any distribution with scalar events: ``log_prob(value)``,
+    ``sample(key, sample_shape)``, ``support()`` and a ``bounds`` string, such as a
+    ``priorities`` distribution. Its parameters are scalars or have the shape of the
+    leaf. A law with bounded support makes the block list ``value`` in :attr:`walls`,
+    because the coordinate is the leaf value itself, with no map onto the real line.
+
+    :meth:`inverse` reads ``owns`` only, and only after checking that every tied leaf
+    equals it: a model whose tied leaves differ has no single coordinate, so a
+    concrete model is refused with ``ValueError`` (also when a host reads the shape
+    of the coordinates with ``jax.eval_shape``) and, for leaves that are traced
+    arguments, where a refusal cannot be raised, the coordinate is NaN.
+
+    Attributes:
+        owns: Path of the leaf whose value is the coordinate; the key of the entry.
+        also: Further paths that receive the same value.
+        law: Distribution of the value.
+    """
+
+    owns: str = eqx.field(static=True)
+    also: tuple[str, ...] = eqx.field(static=True, converter=tuple)
+    law: object
+
+    def __check_init__(self):
+        """Refuse an empty or repeated path list and a law with a vector event."""
+        if not self.also:
+            raise ValueError("a tie needs at least one path in also")
+        paths = (self.owns, *self.also)
+        if len(set(paths)) != len(paths):
+            raise ValueError(f"a tie names a path twice: {paths}")
+        if getattr(self.law, "event_dim", 0) != 0:
+            raise ValueError("a tie takes a law with scalar events (event_dim 0)")
+
+    @property
+    def reads(self) -> tuple[str, ...]:
+        """None: the written value does not depend on the model."""
+        return ()
+
+    @property
+    def writes(self) -> tuple[str, ...]:
+        """The owned leaf first, then every tied leaf."""
+        return (self.owns, *self.also)
+
+    @property
+    def coordinate_names(self) -> tuple[str, ...]:
+        """The single coordinate, ``value``."""
+        return ("value",)
+
+    @property
+    def walls(self) -> tuple[str, ...]:
+        """``value`` when the law is bounded, since the coordinate is not mapped."""
+        return () if self.law.bounds == "real" else ("value",)
+
+    def _leaves(self, model):
+        """The owned leaf and the tied leaves, refusing a shape that differs."""
+        owned = jnp.asarray(resolve(model, self.owns))
+        tied = [jnp.asarray(resolve(model, path)) for path in self.also]
+        for path, leaf in zip(self.also, tied, strict=True):
+            if leaf.shape != owned.shape:
+                raise ValueError(
+                    f"tied leaf {path!r} has shape {leaf.shape}, but {self.owns!r} "
+                    f"has shape {owned.shape}"
+                )
+        return owned, tied
+
+    def forward(self, x, model) -> dict[str, object]:
+        """Return the value for every path in ``writes``.
+
+        Args:
+            x: Coordinates, ``{"value": array}`` with the shape of the owned leaf.
+            model: Model holding the tied leaves.
+
+        Returns:
+            Mapping from each path in ``writes`` to the value.
+
+        Raises:
+            ValueError: If a tied leaf of ``model`` has a shape other than the
+                value's.
+        """
+        value = jnp.asarray(x["value"])
+        for path in self.writes:
+            shape = jnp.shape(resolve(model, path))
+            if shape != value.shape:
+                raise ValueError(
+                    f"tied leaf {path!r} has shape {shape}, but the value has "
+                    f"shape {value.shape}"
+                )
+        return dict.fromkeys(self.writes, value)
+
+    def inverse(self, model) -> dict[str, Array]:
+        """Return the value of the owned leaf, after checking the tied leaves match it.
+
+        Args:
+            model: Model whose tied leaves hold one value.
+
+        Returns:
+            ``{"value": array}``; NaN where a traced model's tied leaves differ.
+
+        Raises:
+            ValueError: If a concrete ``model`` has a tied leaf of another shape or
+                with another value than the owned leaf.
+        """
+        owned, tied = self._leaves(model)
+        with jax.ensure_compile_time_eval():
+            differ = jnp.zeros((), bool)
+            for leaf in tied:
+                differ = differ | jnp.any(leaf != owned)
+        if is_traced(differ):
+            return {"value": jnp.where(differ, jnp.nan, owned)}
+        if bool(differ):
+            raise ValueError(
+                f"the leaves tied to {self.owns!r} hold different values: "
+                f"{self.also}; set them equal before freeing the tie"
+            )
+        return {"value": owned}
+
+    def log_prob(self, x, model) -> Array:
+        """Return the log density of the value, summed over the leaf.
+
+        Args:
+            x: Coordinates, ``{"value": array}``.
+            model: Unused; the density does not read the model.
+
+        Returns:
+            Scalar log density, ``-inf`` outside the law's support.
+        """
+        return jnp.sum(self.law.log_prob(jnp.asarray(x["value"])))
+
+    def sample(self, key, model) -> dict[str, Array]:
+        """Return one draw of the value, with the shape of the owned leaf.
+
+        Args:
+            key: JAX PRNG key.
+            model: Model holding the owned leaf, which sets the shape.
+
+        Returns:
+            ``{"value": array}``; elements are independent where the law's
+            parameters are scalars and the leaf is an array.
+        """
+        shape = jnp.shape(resolve(model, self.owns))
+        covered = jnp.ndim(self.law.support()[0])
+        return {"value": self.law.sample(key, shape[: len(shape) - covered])}
+
+    def same_layout(self, other) -> bool:
+        """Whether ``other`` is a tie with the same owned path and tied paths.
+
+        Args:
+            other: Block to compare with.
+
+        Returns:
+            True when type, ``owns`` and ``also`` match; the law is not compared.
+        """
+        return (
+            type(other) is type(self)
+            and other.owns == self.owns
+            and other.also == self.also
+        )
+
+    def same_map(self, other) -> bool:
+        """Whether ``same_layout`` holds and the law has the same kind of bounds.
+
+        Args:
+            other: Block to compare with.
+
+        Returns:
+            True when the layouts match and both laws are bounded alike.
+        """
+        return self.same_layout(other) and self.law.bounds == other.law.bounds

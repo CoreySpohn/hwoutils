@@ -21,14 +21,18 @@ from hwoutils import PrecisionError, like, precision_of
 from hwoutils.jax_config import dtype_tag, float_dtype
 from hwoutils.leaves import (
     HostGrid,
+    HostTable,
     as_bulk_leaf,
     as_complex_leaf,
     as_float_leaf,
     as_leaf,
     canonical,
     check_tree,
+    holds_tracer,
+    is_concrete,
     is_foreign,
     is_owned,
+    require_range,
     require_tree,
 )
 
@@ -206,6 +210,23 @@ def test_converter_preserves_strong_arrays_and_tracers(precision):
     )
 
 
+class _OptionalCube(eqx.Module):
+    """An owned Module with an optional declared bulk field."""
+
+    __module__ = "skyscapes._standin"
+    cube: jax.Array | None = eqx.field(converter=as_bulk_leaf)
+    scale: jax.Array = eqx.field(converter=as_float_leaf)
+
+
+def test_optional_bulk_field_keeps_none_and_its_waiver(precision):
+    """Exact type basis. Fails if None becomes a NaN table, or if a narrow
+    cube on an optional bulk field is reported as mixed precision."""
+    assert _OptionalCube(None, 1.0).cube is None
+    held = _OptionalCube(np.ones(2, dtype=np.float32), 1.0)
+    assert held.cube.dtype == np.float32 and held.scale.dtype == precision
+    assert check_tree(held) == ()
+
+
 def test_bulk_reader_and_owner_precision(precision):
     """A narrow complex table keeps both components and follows its reader."""
     x64 = precision == np.float64
@@ -358,6 +379,155 @@ def test_host_grid_identity():
         jax.jit(lambda x: HostGrid(x).digest)(jnp.ones(2))
 
 
+def test_host_table_refuses_a_tracer():
+    """Exact type basis. Fails if a traced value is kept as a host table."""
+    with pytest.raises(TypeError, match="concrete"):
+        jax.jit(lambda x: HostTable(x).digest)(jnp.ones((2, 2)))
+    with pytest.raises(TypeError, match="concrete"):
+        jax.jit(lambda x: HostTable([x, 1.0]).digest)(jnp.float32(1))
+
+
+class _Rolls(np.ndarray):
+    """An ndarray subclass registered as a pytree whose flatten builds a grid."""
+
+
+jax.tree_util.register_pytree_node(
+    _Rolls,
+    lambda rolls: ((), HostGrid(rolls)),
+    lambda grid, _: np.asarray(grid).view(_Rolls),
+)
+
+
+def test_host_table_does_not_walk_a_registered_array():
+    """Exact basis. Fails if a host table walks an array as a pytree: the
+    subclass's flatten builds a ``HostGrid`` of itself, so a walk recurses."""
+    rolls = np.array([1.0, 2.0, 3.0]).view(_Rolls)
+    assert HostGrid(rolls) == HostGrid([1.0, 2.0, 3.0])
+    assert HostTable(rolls).shape == (3,)
+    assert jax.tree.leaves(rolls) == []
+
+
+def test_host_table_identity():
+    """Exact digest basis: SHA-256 of dtype, shape and bytes.
+
+    Equal values compare and hash equal; one ULP, another shape or another
+    dtype does not. Fails if equality compares arrays loosely or ignores the
+    shape or the dtype.
+    """
+    values = np.array([[400.0, 450.1], [520.3, np.inf]])
+    a, b = HostTable(values), HostTable(values.tolist())
+    assert a == b and hash(a) == hash(b) and a.digest == b.digest
+    moved = values.copy()
+    moved[0, 1] = np.nextafter(moved[0, 1], np.inf)
+    assert HostTable(moved) != a
+    assert HostTable(values.reshape(4)) != a
+    assert HostTable(values, dtype=np.float32) != HostTable(values)
+    assert HostTable(np.float32([1.0])).dtype == np.float32
+    assert HostTable([1, 2]).dtype == np.float64
+    assert HostTable([-0.0]) == HostTable([0.0])
+    scalar = HostTable(2.5)
+    assert scalar.shape == () and scalar.ndim == 0 and float(scalar) == 2.5
+    assert isinstance(a[0], np.ndarray) and a.size == 4 and len(a) == 2
+    with pytest.raises(ValueError, match="read-only"):
+        a.values[0, 0] = 1.0
+    with pytest.raises(TypeError, match="real"):
+        HostTable([1j])
+
+
+def test_host_table_compares_only_with_tables():
+    """Exact basis. Fails if a table equals a scalar or an array of its values,
+    or compares an array element by element."""
+    table = HostTable([1.0, 2.0])
+    assert (table == np.array([1.0, 2.0])) is False
+    assert (table != np.array([1.0, 2.0])) is True
+    assert (HostTable(2.0) == 2.0) is False
+    assert (HostGrid([1.0, 2.0]) == table) is False
+    assert (table != HostTable([1.0, 2.0])) is False
+    assert (np.array([1.0, 2.0]) == table) is False
+    assert (np.array([1.0, 2.0]) != table) is True
+    assert (np.float64(2.0) == HostTable(2.0)) is False
+    assert (np.float32(2.0) == HostTable(2.0, dtype=np.float32)) is False
+    np.testing.assert_array_equal(np.asarray(table), [1.0, 2.0])
+    assert bool(np.all(np.isfinite(table))) and np.sum(table) == 3.0
+
+
+def test_host_table_refuses_lossy_narrowing():
+    """Exact basis, as ``as_float_leaf``. Fails if a finite value narrows to
+    infinity or a nonzero value to zero without an error."""
+    with pytest.raises(ValueError, match="do not fit float32"):
+        HostTable([1e39], dtype=np.float32)
+    with pytest.raises(ValueError, match="underflow"):
+        HostTable([1e-50], dtype=np.float32)
+    kept = HostTable([np.inf, np.nan, 1.0], dtype=np.float32)
+    assert kept.dtype == np.float32 and np.isinf(kept[0])
+
+
+def test_host_table_nan_payloads_share_a_digest():
+    """Exact digest basis. Two NaN bit patterns are one stored value.
+
+    Fails if a NaN payload reaches the bytes that are hashed, which would give
+    one declaration two identities.
+    """
+    quiet = np.array([np.nan, 1.0])
+    payload = np.array([0x7FF8000000000001, 0x3FF0000000000000], dtype=np.uint64)
+    other = payload.view(np.float64)
+    assert quiet.tobytes() != other.tobytes()
+    assert HostTable(other) == HostTable(quiet)
+    assert HostTable(other).digest == HostTable(quiet).digest
+
+
+class _Declared(eqx.Module):
+    """An owned Module with a host declaration beside a working leaf."""
+
+    __module__ = "hwoutils._standin"
+    table: HostTable = eqx.field(static=True, converter=HostTable)
+    scale: jax.Array = eqx.field(converter=as_float_leaf)
+
+
+def test_static_host_table_is_no_leaf_and_compiles_once(precision):
+    """Exact count basis: two equal tables are one static key.
+
+    Built under the leaves contract plugin, which refuses a violation at
+    construction. Fails if the table is a leaf, if ``check_tree`` flags it, or
+    if ``eqx.filter_jit`` retraces for a second Module whose table is equal
+    but not identical.
+    """
+    traces = []
+
+    @eqx.filter_jit
+    def scaled(module):
+        traces.append(None)
+        return module.scale * 2
+
+    first = _Declared(np.array([[1.0, np.nan], [3.0, 4.0]]), 1.0)
+    second = _Declared([[1.0, np.nan], [3.0, 4.0]], 2.0)
+    assert check_tree(first) == ()
+    leaves = jax.tree.leaves(first)
+    assert len(leaves) == 1 and leaves[0] is first.scale
+    assert canonical(first).table is first.table
+    assert scaled(first).dtype == precision
+    scaled(second)
+    assert len(traces) == 1
+
+
+def test_host_grid_and_table_digests_are_pinned():
+    """Exact digest basis, pinned from the release before ``HostTable``.
+
+    A ``HostGrid`` digest is the SHA-256 of its float64 bytes alone, so grids
+    stored in caches and provenance stamps keep their identities. Fails if the
+    grid digest takes the dtype or shape, or the table digest drops them.
+    """
+    grid = HostGrid([400.0, 450.1, 520.3, 700.0])
+    assert grid.digest == "4d3c142a0e45d724"
+    assert isinstance(grid, HostTable)
+    assert HostTable(grid) != grid
+    assert HostTable(grid).digest != grid.digest
+    with pytest.raises(ValueError, match="finite 1D"):
+        HostGrid([[1.0]])
+    with pytest.raises(ValueError, match="finite 1D"):
+        HostGrid([np.nan])
+
+
 _PLUGIN_TESTS = """
 import jax.numpy as jnp
 import numpy as np
@@ -372,33 +542,39 @@ class Raw(eqx.Module):
 def library_call():
     try:
         return Raw(np.ones(2))
-    except ValueError:
+    except Exception:
         return None
 
 
 def test_inside_raises():
-    with pytest.raises(ValueError, match="expected"):
+    with pytest.raises(TypeError):
         Raw(np.ones(2))
-        raise ValueError("expected")
 
 
 def test_inside_library_try():
-    assert library_call() is not None
+    assert library_call() is None
 
 
 def test_mixed_fields():
     Raw((jnp.float32(1), jnp.float64(2)))
+
+
+def test_clean():
+    Raw(jnp.ones(2))
 """
 
 
-def test_plugin_records_and_never_raises(pytester, monkeypatch):
+def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch):
     """Exact count basis (test d).
 
-    A raw NumPy field built inside ``pytest.raises(ValueError)`` and inside a
-    library ``try/except ValueError`` is recorded for each test, and neither
-    test fails. Fails if the check raises during construction.
+    A raw NumPy field built inside ``pytest.raises(TypeError)`` and inside a
+    library ``try/except Exception``, and a mixed-precision Module, each fail
+    their test; a clean Module passes. Fails if the check does not raise, or if
+    a swallowed construction lets its test pass.
     """
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    # Under xdist the worker name would suffix the report file the nested run writes.
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     pytester.makeconftest('pytest_plugins = ["hwoutils.leaves_contract"]')
     pytester.makeini("[pytest]\nleaf_contract_packages = test_plugin_cases\n")
     pytester.makepyfile(test_plugin_cases=_PLUGIN_TESTS)
@@ -409,7 +585,7 @@ def test_plugin_records_and_never_raises(pytester, monkeypatch):
         "--precision=float64",
         f"--leaf-report={report}",
     )
-    result.assert_outcomes(passed=3)
+    result.assert_outcomes(passed=1, failed=3)
     data = json.loads(report.read_text())
     assert not data["errors"]
     mixed, numpy_leaf = data["violations"]
@@ -425,6 +601,11 @@ def test_plugin_records_and_never_raises(pytester, monkeypatch):
         "test_plugin_cases.py::test_mixed_fields",
     ]
     result.stdout.fnmatch_lines(["*test_plugin_cases.Raw.value: ndarray float64*x2"])
+    result.stdout.fnmatch_lines(
+        ["*leaf contract: a Module was built with a refused leaf*"]
+    )
+    # The construction itself raises, not only the report phase afterwards.
+    result.stdout.fnmatch_lines(["*LeafContractError*breaks the leaf rule*"])
 
 
 class Keyed(eqx.Module):
@@ -534,7 +715,7 @@ assert staged == [{cpu0}] * len(leaves)
 jax.devices = lambda *a: (_ for _ in ()).throw(RuntimeError("Unknown backend"))
 staged.clear()
 with jax.default_device(cpu1):
-    out = canonical(tree, device=jax.sharding.SingleDeviceSharding(cpu0))
+    out = canonical(tree, device=jax.sharding.make_single_device_sharding(cpu0))
 assert all(x.devices() == {cpu0} for x in jax.tree.leaves(out))
 assert staged == [{cpu0}] * len(leaves)
 """
@@ -553,3 +734,133 @@ def test_canonical_places_once_without_staging_on_the_default_device():
     """
     env = dict(os.environ, XLA_FLAGS="--xla_force_host_platform_device_count=2")
     subprocess.run([sys.executable, "-c", _TWO_CPUS], check=True, env=env)
+
+
+class _Box(eqx.Module):
+    """A Module with one field, for tracer-in-Module checks."""
+
+    v: object
+
+
+def _traced_probe(fn):
+    """Run ``fn`` on a traced scalar and return what it saw."""
+    seen = []
+
+    def run(x):
+        seen.append(fn(x))
+        return x
+
+    jax.jit(run)(jnp.asarray(1.0))
+    return seen[0]
+
+
+def test_holds_tracer_enters_sequences_only():
+    assert not holds_tracer(1.0)
+    assert not holds_tracer([1.0, (2.0, np.arange(3))])
+    assert _traced_probe(holds_tracer)
+    assert _traced_probe(lambda x: holds_tracer([1.0, (2.0, x)]))
+    assert not _traced_probe(lambda x: holds_tracer({"a": x}))
+
+
+def test_is_concrete_walks_every_leaf():
+    assert is_concrete()
+    assert is_concrete(1.0, None, (2, [3.0]), {"a": np.ones(2)}, jnp.ones(2))
+    assert not _traced_probe(is_concrete)
+    assert not _traced_probe(lambda x: is_concrete(1.0, {"k": (2, [x])}))
+    assert not _traced_probe(
+        lambda x: is_concrete(eqx.tree_at(lambda m: m.v, _Box(0.0), x))
+    )
+
+
+def test_require_range_inclusive_bounds():
+    require_range("p", 0.0, 0.0, 1.0)
+    require_range("p", 1.0, 0.0, 1.0)
+    require_range("p", [0.0, 0.5, 1.0], 0.0, 1.0)
+    require_range("p", jnp.asarray([0.2, 0.9]), 0.0, 1.0)
+    require_range("p", 1e30)
+    with pytest.raises(ValueError, match=r"p must be finite and in \[0.0, 1.0\]"):
+        require_range("p", 1.0 + 0.5, 0.0, 1.0)
+    with pytest.raises(ValueError, match="p must be finite"):
+        require_range("p", [0.5, -0.5], 0.0, 1.0)
+
+
+@pytest.mark.parametrize("as_module", [False, True], ids=["dict", "module"])
+def test_require_range_checks_concrete_pytrees(as_module):
+    """Fails if a concrete pytree is checked as a whole or skips invalid leaves.
+
+    Truth: arrays of different shapes pass when all values are in range. An
+    out-of-range value raises ValueError and a nonnumeric leaf raises TypeError,
+    both naming the argument.
+    """
+
+    class Bounds(eqx.Module):
+        a: np.ndarray
+        b: np.ndarray
+
+    container = Bounds if as_module else dict
+    a = np.array([0.0, 1.0])
+    require_range("scores", container(a=a, b=np.array([[0.5]])), 0.0, 1.0)
+    with pytest.raises(ValueError, match="scores must be finite"):
+        require_range("scores", container(a=a, b=np.array([[1.5]])), 0.0, 1.0)
+    for bad in (None, "0.5"):
+        with pytest.raises(TypeError, match="scores must be a real number"):
+            require_range("scores", container(a=a, b=bad), 0.0, 1.0)
+
+
+def test_require_range_exclusive_bounds():
+    require_range("s", 1.0, 0.0, open_low=True)
+    require_range("s", 0.5, 0.0, 1.0, open_low=True, open_high=True)
+    with pytest.raises(ValueError, match=r"s must be finite and in \(0.0, inf\)"):
+        require_range("s", 0.0, 0.0, open_low=True)
+    with pytest.raises(ValueError, match=r"in \[0.0, 1.0\)"):
+        require_range("s", 1.0, 0.0, 1.0, open_high=True)
+
+
+def test_require_range_prints_an_infinite_bound_open():
+    with pytest.raises(ValueError, match=r"in \[0.0, inf\)"):
+        require_range("s", -1.0, 0.0)
+    with pytest.raises(ValueError, match=r"in \(-inf, 1.0\]"):
+        require_range("s", 2.0, high=1.0)
+    with pytest.raises(ValueError, match=r"in \(-inf, 1.0\)"):
+        require_range("s", 2.0, high=1.0, open_high=True)
+    with pytest.raises(ValueError, match=r"in \(-inf, inf\)"):
+        require_range("s", float("inf"))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), 1j])
+def test_require_range_refuses_nonfinite_and_complex(bad):
+    with pytest.raises(ValueError, match="must be finite"):
+        require_range("v", bad)
+    with pytest.raises(ValueError, match="must be finite"):
+        require_range("v", [1.0, bad])
+
+
+def test_require_range_is_a_noop_on_traced_values():
+    assert _traced_probe(lambda x: require_range("v", x * 100.0, 0.0, 1.0)) is None
+    assert _traced_probe(lambda x: require_range("v", [x, 0.5], 0.0, 1.0)) is None
+    with pytest.raises(ValueError):
+        jax.jit(lambda x: require_range("v", 5.0, 0.0, 1.0) or x)(1.0)
+
+
+def test_require_range_checks_the_concrete_leaves_of_a_mixed_container():
+    with pytest.raises(ValueError, match="v must be finite"):
+        _traced_probe(lambda x: require_range("v", [x, 5.0], 0.0, 1.0))
+    with pytest.raises(ValueError, match="v must be finite"):
+        _traced_probe(lambda x: require_range("v", {"a": x, "b": np.nan}, 0.0, 1.0))
+
+
+def test_require_range_compares_in_the_values_own_dtype():
+    with pytest.raises(ValueError, match="p must be finite"):
+        require_range("p", np.float64(1.0 + 1e-12), 0.0, 1.0)
+    require_range("p", np.float32(1.0 + 1e-12), 0.0, 1.0)
+    require_range("p", True, 0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, "1.0", [1.0, "a"], jax.random.key(0), np.array([1.0, None], dtype=object)],
+    ids=["none", "string", "mixed-list", "typed-key", "object-array"],
+)
+def test_require_range_names_the_argument_for_a_non_number(bad):
+    with pytest.raises(TypeError, match="n_things must be a real number"):
+        require_range("n_things", bad, 0.0, 1.0)

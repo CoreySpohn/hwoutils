@@ -113,20 +113,6 @@ def mag_to_flux_jy(mag):
     return AB_ZERO_POINT_JY * 10.0 ** (-0.4 * mag)
 
 
-def flux_jy_to_mag(flux_jy):
-    """Flux density in Jansky to AB magnitude.
-
-    Args:
-        flux_jy: Flux density [Jy], positive.
-
-    Returns:
-        AB magnitude, a JAX array.
-    """
-    import jax.numpy as jnp
-
-    return -2.5 * jnp.log10(flux_jy / AB_ZERO_POINT_JY)
-
-
 def contrast_to_delta_mag(contrast):
     """Convert a flux ratio F / F_ref to m - m_ref (same photometric band).
 
@@ -166,30 +152,6 @@ def mag_per_arcsec2_to_jy_per_arcsec2(mag_per_arcsec2):
         Surface brightness in Jy/arcsec^2.
     """
     return mag_to_flux_jy(mag_per_arcsec2)
-
-
-def mjy_per_sr_to_jy_per_arcsec2(surface_brightness):
-    """Convert surface brightness from MJy/sr to Jy/arcsec^2.
-
-    Args:
-        surface_brightness: Surface brightness in MJy/sr.
-
-    Returns:
-        Surface brightness in Jy/arcsec^2.
-    """
-    return surface_brightness * 1e6 * const.arcsec2rad**2
-
-
-def jy_per_arcsec2_to_mjy_per_sr(surface_brightness):
-    """Convert surface brightness from Jy/arcsec^2 to MJy/sr.
-
-    Args:
-        surface_brightness: Surface brightness in Jy/arcsec^2.
-
-    Returns:
-        Surface brightness in MJy/sr.
-    """
-    return surface_brightness * 1e-6 * const.rad2arcsec**2
 
 
 def mjy_per_sr_to_jy(surface_brightness, solid_angle_sr):
@@ -256,59 +218,6 @@ def wavenumber_cm_to_nm(wavenumber_cm):
         Wavelength in nanometers.
     """
     return const.cm2nm / wavenumber_cm
-
-
-def au_to_m(length_au):
-    """Convert AU to meters.
-
-    Args:
-        length_au: Length [AU].
-
-    Returns:
-        Length [m].
-    """
-    return length_au * const.AU2m
-
-
-def m_to_au(length_m):
-    """Convert meters to AU.
-
-    Args:
-        length_m: Length [m].
-
-    Returns:
-        Length [AU].
-    """
-    return length_m * const.m2AU
-
-
-def Rearth_to_m(length_Rearth):
-    """Convert Earth radii to meters.
-
-    Args:
-        length_Rearth: Length [Earth radii].
-
-    Returns:
-        Length [m].
-    """
-    return length_Rearth * const.Rearth2m
-
-
-# ---------------------------------------------------------------------------
-# Velocity conversions
-# ---------------------------------------------------------------------------
-
-
-def au_per_yr_to_m_per_s(velocity_au_per_yr):
-    """Convert AU/yr to m/s.
-
-    Args:
-        velocity_au_per_yr: Velocity [AU/yr].
-
-    Returns:
-        Velocity [m/s].
-    """
-    return velocity_au_per_yr * const.AU2m / const.yr2s
 
 
 # ---------------------------------------------------------------------------
@@ -444,18 +353,6 @@ def Msun_to_kg(mass_solar):
     return mass_solar * const.Msun2kg
 
 
-def Mearth_to_kg(mass_earth):
-    """Convert Earth masses to kilograms.
-
-    Args:
-        mass_earth: Mass [Earth masses].
-
-    Returns:
-        Mass [kg].
-    """
-    return mass_earth * const.Mearth2kg
-
-
 # ---------------------------------------------------------------------------
 # Distance conversions
 # ---------------------------------------------------------------------------
@@ -490,21 +387,6 @@ def arcsec_to_au(angle_arcsec, distance_pc):
 # ---------------------------------------------------------------------------
 # Time conversions
 # ---------------------------------------------------------------------------
-
-
-def jd_to_mjd(time_jd):
-    """Convert Julian Date to Modified Julian Date without changing time scale.
-
-    Inputs are scalars or arrays; absolute dates need float64 for sub-day
-    precision. For two-part dates use Epoch.days with Epoch(MJD_ZERO_JD).
-
-    Args:
-        time_jd: Julian date [d].
-
-    Returns:
-        Modified Julian date [d], on the same time scale.
-    """
-    return time_jd - const.MJD_ZERO_JD
 
 
 def mjd_to_jd(time_mjd):
@@ -555,18 +437,6 @@ def is_leap_year(year):
     return (year % 4 == 0) & ((year % 100 != 0) | (year % 400 == 0))
 
 
-def days_in_year(year):
-    """Return the number of days in a year (365 or 366).
-
-    Args:
-        year: The year to check.
-
-    Returns:
-        Number of days.
-    """
-    return 365 + is_leap_year(year)
-
-
 def gregorian_to_jd(year, month, day):
     """Convert a Gregorian date to a Julian day.
 
@@ -593,50 +463,6 @@ def gregorian_to_jd(year, month, day):
         - 32045
     )
     return jdn - 0.5
-
-
-def jd_to_decimal_year(jd):
-    """Convert a Julian day to a decimal year.
-
-    Args:
-        jd: The Julian day.
-
-    Returns:
-        The decimal year.
-    """
-    import jax.numpy as jnp
-
-    year_approx = 1970.0 + (jd - 2440587.5) / 365.2425
-    year = jnp.floor(year_approx)
-
-    jd_start = gregorian_to_jd(year, 1, 1)
-    jd_end = gregorian_to_jd(year + 1, 1, 1)
-
-    year = jnp.where(jd < jd_start, year - 1, year)
-    jd_start = gregorian_to_jd(year, 1, 1)
-    jd_end = gregorian_to_jd(year + 1, 1, 1)
-
-    return year + (jd - jd_start) / (jd_end - jd_start)
-
-
-def decimal_year_to_jd(decimal_year):
-    """Convert a decimal year to a Julian day.
-
-    Args:
-        decimal_year: The decimal year.
-
-    Returns:
-        The Julian day.
-    """
-    import jax.numpy as jnp
-
-    year = jnp.floor(decimal_year)
-    year_fraction = decimal_year - year
-
-    jd_start = gregorian_to_jd(year, 1, 1)
-    jd_end = gregorian_to_jd(year + 1, 1, 1)
-
-    return jd_start + year_fraction * (jd_end - jd_start)
 
 
 # ---------------------------------------------------------------------------
@@ -667,18 +493,3 @@ def spherical_to_geometric_albedo(A_S):
         disk-integrated geometric albedo.
     """
     return SPHERICAL_TO_GEOMETRIC_ALBEDO_LAMBERTIAN * A_S
-
-
-def geometric_to_spherical_albedo(A_g):
-    """Convert geometric albedo to spherical albedo (Lambertian sphere).
-
-    Inverse of :func:`spherical_to_geometric_albedo`:
-    A_S = (3/2) * A_g.
-
-    Args:
-        A_g: Geometric albedo, dimensionless.
-
-    Returns:
-        Spherical (Bond) albedo A_S, dimensionless.
-    """
-    return A_g / SPHERICAL_TO_GEOMETRIC_ALBEDO_LAMBERTIAN

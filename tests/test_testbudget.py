@@ -1,6 +1,8 @@
 """Tests for the pytest test budget guard (hwoutils.testbudget)."""
 
 import json
+import sys
+import types
 
 import pytest
 
@@ -490,12 +492,12 @@ def test_fixture_charge_only_reported_in_report_mode(project):
 
 
 SHARED_FIXTURE = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def built():
-    time.sleep(0.4)
+    fake_clock.advance(0.4)
     return 1
 
 @pytest.mark.parametrize("k", range(4))
@@ -504,7 +506,7 @@ def test_uses_built(built, k):
 """
 
 
-def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path):
+def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path, fake_clock):
     """Fails if a fixture shared by four tests charges its whole setup to one."""
     out = tmp_path / "budget.json"
     table = 'mode = "enforce"\nunit_s = 0.2\ncharge_fixture_setup = true'
@@ -513,8 +515,7 @@ def test_shared_fixture_setup_is_split_among_its_users(project, tmp_path):
     assert result.ret == 0
     shares = [r["setup_share_s"] for r in json.loads(out.read_text())["records"]]
     assert len(shares) == 4
-    assert max(shares) == pytest.approx(min(shares), abs=0.01)
-    assert 0.09 < shares[0] < 0.2
+    assert shares == pytest.approx([0.1] * 4)
 
 
 DYNAMIC_FIXTURE = """
@@ -611,6 +612,31 @@ def test_budget_json_and_tier_counts(project, tmp_path):
     assert trend_line["tiers"] == {"unit": 1, "medium": 2, "slow": 1}
 
 
+@pytest.fixture
+def fake_clock(monkeypatch):
+    """Drive the plugin's timer by hand so fixture setup costs exact seconds.
+
+    Nested test files ``import fake_clock`` and call ``fake_clock.advance(s)``
+    where a real run would sleep. The plugin reads ``time.perf_counter`` from its
+    own ``time`` name, which is replaced here, so every duration it records is the
+    sum of the advances and no machine load can change an assertion.
+    """
+    from hwoutils.testbudget import plugin
+
+    now = [0.0]
+
+    def advance(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(
+        plugin, "time", types.SimpleNamespace(perf_counter=lambda: now[0])
+    )
+    module = types.ModuleType("fake_clock")
+    module.advance = advance
+    monkeypatch.setitem(sys.modules, "fake_clock", module)
+    return module
+
+
 CHARGED = 'mode = "enforce"\nunit_s = 0.2\ncharge_fixture_setup = true'
 
 
@@ -649,12 +675,12 @@ def test_override_parent_setup_is_charged(project, tmp_path):
 
 
 NESTED_BOTH_NAMED = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture
 def inner():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 @pytest.fixture
 def outer(request):
@@ -665,19 +691,19 @@ def test_both(outer, inner):
 """
 
 
-def test_nested_dynamic_setup_is_charged_once(project, tmp_path):
+def test_nested_dynamic_setup_is_charged_once(project, tmp_path, fake_clock):
     """Fails if a fixture set up inside another is charged twice to one test."""
     _, shares = _charges(project, tmp_path, NESTED_BOTH_NAMED)
-    assert 0.25 < shares["test_both"] < 0.45
+    assert shares["test_both"] == pytest.approx(0.3)
 
 
 SHARED_INNER = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def inner():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 @pytest.fixture
 def outer(request):
@@ -691,21 +717,21 @@ def test_b(outer):
 """
 
 
-def test_shared_inner_behind_dynamic_wrappers_is_split(project, tmp_path):
+def test_shared_inner_behind_dynamic_wrappers_is_split(project, tmp_path, fake_clock):
     """Fails if a shared fixture reached by name lookup charges only its first user."""
     result, shares = _charges(project, tmp_path, SHARED_INNER)
     assert result.ret == 0
-    assert shares["test_a"] == pytest.approx(shares["test_b"], abs=0.05)
-    assert 0.1 < shares["test_a"] < 0.19
+    assert shares["test_a"] == pytest.approx(0.15)
+    assert shares["test_b"] == pytest.approx(0.15)
 
 
 BODY_LOOKUP = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def costly():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 def test_first(request):
     request.getfixturevalue("costly")
@@ -715,10 +741,12 @@ def test_second(costly):
 """
 
 
-def test_fixture_set_up_in_a_test_body_is_not_charged_again(project, tmp_path):
+def test_fixture_set_up_in_a_test_body_is_not_charged_again(
+    project, tmp_path, fake_clock
+):
     """Fails if setup already inside one test's call time is charged to another."""
     _, shares = _charges(project, tmp_path, BODY_LOOKUP)
-    assert shares["test_second"] < 0.05
+    assert shares["test_second"] == pytest.approx(0.0)
 
 
 def test_rerun_attempts_count_as_one_user():
@@ -783,12 +811,12 @@ def test_parent_reached_by_name_lookup_in_an_override_is_charged(project, tmp_pa
 
 
 CACHED_DYNAMIC_DEPENDENCY = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def inner():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 @pytest.fixture(scope="module")
 def outer(request):
@@ -802,12 +830,12 @@ def test_b(outer):
 """
 
 
-def test_cached_fixture_shares_what_it_set_up_inside(project, tmp_path):
+def test_cached_fixture_shares_what_it_set_up_inside(project, tmp_path, fake_clock):
     """Fails if a later user of a cached fixture escapes what it pulled in."""
     result, shares = _charges(project, tmp_path, CACHED_DYNAMIC_DEPENDENCY)
     assert result.ret == 0
-    assert shares["test_a"] == pytest.approx(shares["test_b"], abs=0.05)
-    assert 0.1 < shares["test_a"] < 0.19
+    assert shares["test_a"] == pytest.approx(0.15)
+    assert shares["test_b"] == pytest.approx(0.15)
 
 
 def test_users_are_taken_before_another_plugin_tears_down(pytester, tmp_path):
@@ -849,12 +877,12 @@ def test_cache_load_is_counted_when_its_duration_closes_it():
 
 
 ALREADY_CACHED_DEPENDENCY = """
-import time
+import fake_clock
 import pytest
 
 @pytest.fixture(scope="module")
 def inner():
-    time.sleep(0.3)
+    fake_clock.advance(0.3)
 
 @pytest.fixture(scope="module")
 def outer(request):
@@ -871,9 +899,43 @@ def test_c(outer):
 """
 
 
-def test_cached_dependency_looked_up_by_a_fixture_is_shared(project, tmp_path):
+def test_cached_dependency_looked_up_by_a_fixture_is_shared(
+    project, tmp_path, fake_clock
+):
     """Fails if a dependency cached before a fixture looked it up skips later users."""
     result, shares = _charges(project, tmp_path, ALREADY_CACHED_DEPENDENCY)
     assert result.ret == 0
-    assert shares["test_c"] == pytest.approx(shares["test_a"], abs=0.03)
-    assert 0.07 < shares["test_c"] < 0.13
+    assert shares["test_a"] == pytest.approx(0.1)
+    assert shares["test_c"] == pytest.approx(0.1)
+
+
+def test_program_growth_fails_only_above_backend_limit(project, pytester, capsys):
+    """A larger sort needs a larger temporary even with the same scalar output."""
+    import jax
+
+    path = pytester.path / "tests" / "testbudget-programs.json"
+    path.parent.mkdir()
+    backend = jax.default_backend()
+    budgets = {backend: {"sort": {"temp_bytes": 4096}}}
+    path.write_text(json.dumps(budgets))
+    assert cli_main(["memory-mib", str(path), backend, "--overhead-mib", "512"]) == 0
+    assert capsys.readouterr().out.strip() == "513"
+    result = project(
+        'mode = "enforce"',
+        """
+import jax
+import jax.numpy as jnp
+import pytest
+
+@pytest.mark.parametrize("size", [64, 16384])
+def test_sort(program_budget, size):
+    compiled = jax.jit(lambda x: jnp.sort(x).sum()).lower(jnp.ones(size)).compile()
+    program_budget("sort", compiled)
+""",
+        args=("--budget-json", "report.json"),
+    )
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*sort on *temp_bytes=*budget=4096*"])
+    records = json.loads((pytester.path / "report.json").read_text())["records"]
+    assert all(r["programs"][0]["backend"] == backend for r in records)
+    assert sorted(r["passed"] for r in records) == [False, True]
