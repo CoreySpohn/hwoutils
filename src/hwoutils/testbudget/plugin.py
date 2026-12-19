@@ -120,6 +120,51 @@ def pytest_unconfigure(config):
         guard.stop()
 
 
+@pytest.fixture
+def program_budget(request):
+    """Record a named executable against tests/testbudget-programs.json.
+
+    Args:
+        request: The pytest request for the current test.
+
+    Returns:
+        A function accepting a program name and a compiled JAX executable.
+        It returns temporary bytes even when the budget guard is off.
+    """
+    guard = request.config.pluginmanager.get_plugin("testbudget-guard")
+    node = request.node
+    node._testbudget_programs = []
+    node._testbudget_program_problems = []
+
+    def measure(name, compiled):
+        temp = compiled.memory_analysis().temp_size_in_bytes
+        if guard is None:
+            return temp
+
+        sharding = jax.tree.leaves(compiled.output_shardings)[0]
+        backend = next(iter(sharding.device_set)).platform
+        costs = compiled.cost_analysis() or {}
+        stats = {"temp_bytes": temp}
+        if "flops" in costs:
+            stats["flops"] = costs["flops"]
+        node._testbudget_programs.append({"name": name, "backend": backend, **stats})
+        path = request.config.rootpath / "tests" / "testbudget-programs.json"
+        budgets = json.loads(path.read_text())
+        # An unmeasured backend reports its costs without inheriting CPU limits.
+        if backend in budgets:
+            limits = budgets[backend][name]
+            for metric, limit in limits.items():
+                actual = stats.get(metric)
+                if actual is None or actual > limit:
+                    node._testbudget_program_problems.append(
+                        f"testbudget: {name} on {backend}: {metric}={actual}, "
+                        f"budget={limit}"
+                    )
+        return temp
+
+    return measure
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _testbudget_module(request):
     """Check the module compile budget, then clear JAX caches if configured."""
@@ -597,10 +642,12 @@ class BudgetGuard:
             "passed": report.outcome == "passed",
             "fixtures": getattr(item, "_testbudget_fixtures", []),
         }
+        if programs := getattr(item, "_testbudget_programs", []):
+            item._testbudget_record["programs"] = programs
         self.records.append(item._testbudget_record)
         if report.outcome != "passed":
             return report
-        problems = []
+        problems = list(getattr(item, "_testbudget_program_problems", []))
         tmarker = item.get_closest_marker(tier) if tier != "unit" else None
         if self.cfg.require_tier_reason and tmarker and not _has_reason(tmarker):
             problems.append(
@@ -628,6 +675,7 @@ class BudgetGuard:
             self.violations.extend(f"{item.nodeid}: {p}" for p in problems)
             if self.cfg.mode == "enforce":
                 report.outcome = "failed"
+                item._testbudget_record["passed"] = False
                 report.longrepr = "\n".join(problems)
         return report
 

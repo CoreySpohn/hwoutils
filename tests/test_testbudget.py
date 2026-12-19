@@ -907,3 +907,35 @@ def test_cached_dependency_looked_up_by_a_fixture_is_shared(
     assert result.ret == 0
     assert shares["test_a"] == pytest.approx(0.1)
     assert shares["test_c"] == pytest.approx(0.1)
+
+
+def test_program_growth_fails_only_above_backend_limit(project, pytester, capsys):
+    """A larger sort needs a larger temporary even with the same scalar output."""
+    import jax
+
+    path = pytester.path / "tests" / "testbudget-programs.json"
+    path.parent.mkdir()
+    backend = jax.default_backend()
+    budgets = {backend: {"sort": {"temp_bytes": 4096}}}
+    path.write_text(json.dumps(budgets))
+    assert cli_main(["memory-mib", str(path), backend, "--overhead-mib", "512"]) == 0
+    assert capsys.readouterr().out.strip() == "513"
+    result = project(
+        'mode = "enforce"',
+        """
+import jax
+import jax.numpy as jnp
+import pytest
+
+@pytest.mark.parametrize("size", [64, 16384])
+def test_sort(program_budget, size):
+    compiled = jax.jit(lambda x: jnp.sort(x).sum()).lower(jnp.ones(size)).compile()
+    program_budget("sort", compiled)
+""",
+        args=("--budget-json", "report.json"),
+    )
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["*sort on *temp_bytes=*budget=4096*"])
+    records = json.loads((pytester.path / "report.json").read_text())["records"]
+    assert all(r["programs"][0]["backend"] == backend for r in records)
+    assert sorted(r["passed"] for r in records) == [False, True]
