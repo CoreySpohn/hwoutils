@@ -429,7 +429,7 @@ class BudgetGuard:
         self._base_size = 0
         self._base_loads = 0
         self._base_fp = 0
-        self._call_compiles: dict[str, tuple[int, float]] = {}
+        self._call_compiles: dict[str, tuple[int, float, int]] = {}
         # Fixture instances by serial number and the live serial of each
         # fixture definition.
         self._fixture_instances: dict[int, dict] = {}
@@ -597,6 +597,7 @@ class BudgetGuard:
         """
         before = compiles.compile_count()
         before_s = compiles.compile_seconds()
+        before_loads = compiles.cache_hit_count()
         self._in_call = True
         try:
             return (yield)
@@ -613,6 +614,7 @@ class BudgetGuard:
             self._call_compiles[item.nodeid] = (
                 compiles.compile_count() - before,
                 compiles.compile_seconds() - before_s,
+                compiles.cache_hit_count() - before_loads,
             )
 
     @pytest.hookimpl(wrapper=True)
@@ -640,7 +642,9 @@ class BudgetGuard:
         exec_s = item._testbudget_exec_s
         spent_s = exec_s if self.cfg.exclude_compile_time else report.duration
         tier = _tier(item)
-        n_compiles, compile_s = self._call_compiles.pop(item.nodeid, (0, 0.0))
+        n_compiles, compile_s, n_loads = self._call_compiles.pop(
+            item.nodeid, (0, 0.0, 0)
+        )
         marker = item.get_closest_marker("time_budget")
         limit_s = (
             float(marker.args[0])
@@ -654,6 +658,7 @@ class BudgetGuard:
             "exec_s": exec_s,
             "backend_s": item._testbudget_backend_s,
             "compiles": n_compiles,
+            "cache_loads": n_loads,
             "compile_s": compile_s,
             "limit_s": limit_s,
             "passed": report.outcome == "passed",
@@ -684,9 +689,13 @@ class BudgetGuard:
                 "slower tier with a reason."
             )
         cmarker = item.get_closest_marker("compile_budget")
-        if cmarker and cmarker.args and n_compiles > int(cmarker.args[0]):
+        # Programs loaded from the persistent cache count too, so the marker
+        # gives the same verdict on a cold and a warm cache.
+        n_programs = n_compiles + n_loads
+        if cmarker and cmarker.args and n_programs > int(cmarker.args[0]):
+            detail = f" ({n_loads} from the cache)" if n_loads else ""
             other.append(
-                f"testbudget: this test compiled {n_compiles} programs, "
+                f"testbudget: this test compiled {n_programs} programs{detail}, "
                 f"over its budget of "
                 f"{int(cmarker.args[0])}. A value is probably a static jit key."
             )
