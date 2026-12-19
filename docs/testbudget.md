@@ -251,3 +251,29 @@ All keys live under `[tool.testbudget]`. An unknown key is an error.
 | `clear_caches` | false | clear JAX caches after each module |
 | `compile_cache`, `compile_cache_dir` | false, `.jax_cache` | persistent cache |
 | `trend`, `trend_file` | true, empty | trend file switch and path |
+
+## Compiled program budgets
+
+Request the `program_budget` fixture in a test and pass a stable name and a
+compiled JAX executable. For example, `program_budget("sort-f32", compiled)`
+returns temporary bytes. Each call adds an entry to the test's `programs`
+in `--budget-json`. Include precision and shape in the name when they vary.
+Use an executable with at least one array output and memory analysis support.
+
+Commit `tests/testbudget-programs.json` with ceilings by backend and program.
+Start with `{}`, measure in report mode, and check the spread across supported
+compilers before choosing limits. For example,
+
+```json
+{"cpu": {"sort-f32": {"temp_bytes": 4096, "flops": 12000}}}
+```
+
+FLOPs are optional. A missing backend records measurements only. A missing
+program on a configured backend is an error. In enforce mode a cost above
+its ceiling fails the test. Use a small input mutation to confirm the gate.
+
+For sequential CPU programs, `testbudget memory-mib tests/testbudget-programs.json
+cpu --overhead-mib 1024` prints the largest temporary ceiling rounded up to MiB
+plus 1024 MiB. Choose overhead from the observed process footprint, allowing
+for compilation, arguments, outputs and other live buffers. Device temporary
+bytes alone cannot predict host memory.

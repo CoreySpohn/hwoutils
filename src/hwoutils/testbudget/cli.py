@@ -1,6 +1,7 @@
 """Command line entry: ``testbudget trend <library-or-path>``."""
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from hwoutils.testbudget.trend import format_trend, growth_flags, read_records
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the trend for a library; exit 1 if any metric grew over 20 percent.
+    """Report trends, update execution baselines or print a memory reservation.
 
     Args:
         argv: Command line arguments. Defaults to ``sys.argv[1:]``.
@@ -29,11 +30,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     execution.add_argument("baseline", help="baseline file to update in place")
     execution.add_argument("runs", nargs="+", help="--budget-json files, at least 5")
+    memory = sub.add_parser(
+        "memory-mib", help="add the largest sequential program temporary to host MiB"
+    )
+    memory.add_argument("baseline", type=Path)
+    memory.add_argument("backend")
+    memory.add_argument("--overhead-mib", type=int, required=True)
     args = parser.parse_args(argv)
 
-    if args.command == "exec-baseline":
-        import json
+    if args.command == "memory-mib":
+        if args.overhead_mib < 0:
+            parser.error("--overhead-mib must be nonnegative")
+        budgets = json.loads(args.baseline.read_text())
+        if not budgets.get(args.backend):
+            parser.error(f"no budgets for {args.backend}")
+        largest = max(entry["temp_bytes"] for entry in budgets[args.backend].values())
+        print(args.overhead_mib + (largest + 1024**2 - 1) // 1024**2)
+        return 0
 
+    if args.command == "exec-baseline":
         from hwoutils.testbudget import baseline
 
         runs = [json.loads(Path(p).read_text()) for p in args.runs]
