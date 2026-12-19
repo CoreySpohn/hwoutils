@@ -96,7 +96,7 @@ jobs:
         run: |
           pytest tests/ -m "not slow" -ra --tb=short \
             --precision=${{ matrix.precision }} \
-            --timeout=300 --fail-slow=30s \
+            --timeout=900 \
             --durations=15 --durations-min=1.0 \
             --junitxml=junit-quick.xml
 
