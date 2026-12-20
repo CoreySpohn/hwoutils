@@ -2,6 +2,7 @@
 
 import dataclasses
 import enum
+import inspect
 import re
 import warnings
 from collections.abc import Iterable, Mapping
@@ -242,7 +243,7 @@ def _walk(node: object, key: str, label: str, digest) -> None:
             _walk(child, child_key, label, digest)
 
 
-def stamp_tree(tree: object, *, label: str = "") -> str:
+def _legacy_stamp_tree(tree: object, *, label: str) -> str:
     """Digest every leaf and the static data of a pytree as one typed build fact.
 
     Each leaf contributes its key path, dtype, shape and raw bytes, so the
@@ -608,3 +609,173 @@ def stale_reads(
         for read in reads
         if model_paths.paths_overlap(write, read)
     )
+
+
+def _record(tag: str, *parts: bytes) -> bytes:
+    """Frame type and payloads independently, including empty fields."""
+    return b"".join(len(p).to_bytes(8) + p for p in (tag.encode(), *parts))
+
+
+def _qualified(cls) -> bytes:
+    return _record("name", cls.__module__.encode(), cls.__qualname__.encode())
+
+
+def _array_record(value, include_data):
+    """Describe numeric storage and optionally hash its bytes in C order."""
+    impl = b""
+    if isinstance(value, jax.Array) and jax.dtypes.issubdtype(
+        value.dtype, jax.dtypes.prng_key
+    ):
+        impl = str(jax.random.key_impl(value)).encode()
+        value = jax.random.key_data(value)
+    array = value if isinstance(value, jax.Array) else np.asarray(value)
+    if array.dtype.hasobject:
+        raise TypeError("object arrays have no stable numeric encoding")
+    kind = "scalar" if type(value) in (bool, int, float, complex) else "array"
+    descriptor = _record(
+        kind,
+        impl,
+        array.dtype.str.encode(),
+        str(array.dtype.descr).encode(),
+        array.dtype.name.encode(),
+        _record("shape", *(size.to_bytes(8) for size in array.shape)),
+        bytes([getattr(value, "weak_type", False)]),
+    )
+    if not include_data:
+        return descriptor, None
+    payload = sha256(_array_buffer(np.asarray(array))).digest()
+    return descriptor, _record("content", descriptor, payload)
+
+
+class _TracedFact(Exception):
+    """A selected fact has no concrete bytes in this trace."""
+
+
+def _typed_tree(tree, coverage, producer_version):
+    """Encode typed structure and/or path-keyed dynamic leaf records."""
+    values = []
+
+    def encode(node, path, *, static=False):
+        if is_traced(node):
+            raise _TracedFact
+        cls = type(node)
+        if node is None:
+            return _record("none")
+        if isinstance(node, HostTable):
+            return _record("table", _qualified(cls), node._sha)
+        if isinstance(node, enum.Enum):
+            return _record("enum", _qualified(cls), node.name.encode())
+        if isinstance(node, type):
+            return _record("type", _qualified(node))
+        if isinstance(node, np.dtype):
+            return _record("dtype", node.str.encode(), str(node.descr).encode())
+        if isinstance(node, Mapping):
+            items = sorted(
+                ((encode(k, b"", static=True), v) for k, v in node.items()),
+                key=lambda item: item[0],
+            )
+            children = []
+            for key, child in items:
+                step = _record("key", key)
+                data = encode(child, path + step, static=static)
+                children.append(_record("entry", key, data))
+            return _record("mapping", _qualified(cls), *children)
+        if isinstance(node, (list, tuple)):
+            children = [
+                encode(child, path + _record("index", i.to_bytes(8)), static=static)
+                for i, child in enumerate(node)
+            ]
+            return _record("sequence", _qualified(cls), *children)
+        if dataclasses.is_dataclass(node):
+            # A registered static dataclass carries itself as its aux data.
+            data = jax.tree.structure(node, is_leaf=lambda x: x is not node).node_data()
+            static = static or (data is not None and data[1] is node)
+            children = []
+            for field in dataclasses.fields(node):
+                name = field.name.encode()
+                fixed = static or field.metadata.get("static", False)
+                data = encode(
+                    getattr(node, field.name),
+                    path + _record("field", name),
+                    static=fixed,
+                )
+                children.append(_record("static" if fixed else "field", name, data))
+            return _record("dataclass", _qualified(cls), *children)
+        if callable(node):
+            if (
+                not (inspect.isfunction(node) or inspect.isbuiltin(node))
+                or not node.__module__
+                or not node.__qualname__.isidentifier()
+                or getattr(node, "__closure__", None)
+                or not isinstance(producer_version, str)
+                or not producer_version.strip()
+                or producer_version == UNKNOWN
+            ):
+                raise TypeError(
+                    "A module-level function needs a producer_version. For other "
+                    "callables select a declared identity or exclude the callback."
+                )
+            return _record("function", _qualified(node), producer_version.encode())
+
+        if isinstance(node, (str, bytes)):
+            payload = node.encode() if isinstance(node, str) else node
+            descriptor = _record("text", _qualified(cls))
+            full = _record("content", descriptor, payload)
+        elif isinstance(
+            node, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
+        ):
+            descriptor, full = _array_record(node, static or coverage != "structure")
+        else:
+            raise TypeError(f"unsupported typed stamp input {cls.__qualname__}")
+        if static:
+            return full
+        if coverage != "structure":
+            values.append(_record("leaf", path, full))
+        return descriptor
+
+    structure = encode(tree, b"")
+    return _record("tree", structure if coverage != "values" else b"", *values)
+
+
+def stamp_tree(
+    tree: object,
+    *,
+    label: str = "",
+    coverage: str | None = None,
+    producer_version: str | None = None,
+) -> str:
+    """Stamp selected model, calibration or checkpoint facts on the host.
+
+    The typed schema replaces ad hoc structure strings and array hashes.
+    It records units only when supplied as facts. It never rewrites stored
+    stamps. Omit coverage for the original tree digest and its exact rules.
+
+    Args:
+        tree: Concrete arrays, scalars, containers, host tables or dataclasses.
+        label: Namespace for typed stamps, diagnostic label for legacy stamps.
+        coverage: "structure" includes containers, static fields and dynamic
+            leaf descriptors. "values" includes keyed dynamic descriptors
+            and bytes. "full" includes both. None selects the legacy schema.
+        producer_version: Producer release identifying module-level functions.
+            Replace closures and partials with declared identities in the
+            selected facts, or explicitly omit noncomputational callbacks.
+
+    Returns:
+        A schema-qualified SHA-256 stamp or UNKNOWN for traced inputs.
+
+    Raises:
+        ValueError: For unknown coverage or a version without coverage.
+        TypeError: For unsupported facts or unidentified executable inputs.
+    """
+    if coverage is None:
+        if producer_version is not None:
+            raise ValueError("producer_version requires typed stamp coverage")
+        return _legacy_stamp_tree(tree, label=label)
+    if coverage not in ("structure", "values", "full"):
+        raise ValueError(f"unknown stamp coverage {coverage!r}")
+    try:
+        encoded = _typed_tree(tree, coverage, producer_version)
+    except _TracedFact:
+        return UNKNOWN
+    data = _record("hwoutils.tree.v2", label.encode(), coverage.encode(), encoded)
+    return f"tree:v2:{coverage}:sha256:{sha256(data).hexdigest()}"

@@ -14,7 +14,13 @@ from scipy.special import zeta
 
 from hwoutils import constants as const
 from hwoutils import conversions as conv
-from hwoutils.planck import brightness_temperature, planck_photon_radiance
+from hwoutils.planck import (
+    brightness_temperature,
+    dilute_surface_flux,
+    log_planck_occupation,
+    planck_photon_radiance,
+)
+from hwoutils.testing import ulps
 
 
 def test_lightweight_imports_and_modified_julian_dates():
@@ -194,3 +200,40 @@ def test_radial_center_is_the_geometric_array_center():
 
     for shape in ((3, 6), (4, 5), (1, 1)):
         assert get_center(shape) == ((shape[0] - 1) / 2, (shape[1] - 1) / 2)
+
+
+def test_thermal_dilution(precision):
+    """Fails for a second pi, a wrong wavelength scale or lost Wien contrast.
+
+    Allow eight roundings for the exponential, log and chain rule, measured
+    at the larger exponent when two nearby logs cancel.
+    """
+    wavelength = precision.type(500)
+    scale = const.h * const.c / (const.k_B * const.nm2m * wavelength.item())
+    temperature = np.asarray([scale / 1001, scale / 1000, scale / 2], dtype=precision)
+
+    @jax.jit
+    def read(t):
+        return jax.jvp(
+            lambda v: log_planck_occupation(wavelength, v), (t,), (jnp.ones_like(t),)
+        )
+
+    logs, derivative = read(temperature)
+    x = scale / temperature.astype(np.float64)
+    reference = -x - np.log(-np.expm1(-x))
+    tol = float(ulps(8, precision.type(1001)))
+    np.testing.assert_allclose(logs, reference, atol=tol, rtol=0)
+    np.testing.assert_allclose(logs[0] - logs[1], -1, atol=tol, rtol=0)
+    slope = x / temperature / (-np.expm1(-x))
+    np.testing.assert_allclose(
+        derivative, slope, rtol=float(ulps(8, precision.type(1))), atol=0
+    )
+    radiance = planck_photon_radiance(wavelength, temperature)
+    np.testing.assert_array_equal(radiance[:2], 0)
+    expected = np.asarray(radiance) * math.pi * (2 / 5) ** 2
+    np.testing.assert_allclose(
+        dilute_surface_flux(math.pi * radiance, 2, 5),
+        expected,
+        rtol=0,
+        atol=float(ulps(4, expected.max())),
+    )

@@ -6,7 +6,7 @@ The empty path ``""`` names the model itself. Needs the ``hwoutils[jax]`` extra.
 """
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import fields, is_dataclass
 from itertools import combinations
 from typing import Any
@@ -15,6 +15,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 
+from hwoutils.leaves import canonical as canonical_tree
 from hwoutils.precision import like, require_float64
 
 _NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"
@@ -186,22 +187,92 @@ def assign_many(model, mapping: Mapping[str, Any], *, convert: bool = False):
     """
     if not mapping:
         return model
+    entries = _disjoint_entries(model, mapping)
+    replacements = tuple(
+        _converted(model, path, value) if convert else value
+        for _, path, value in entries
+    )
+    return _replace_entries(model, entries, replacements)
+
+
+def _disjoint_entries(model, mapping):
     entries = [
         (path, canonical_path(model, path), value) for path, value in mapping.items()
     ]
     for (first, a, _), (second, b, _) in combinations(entries, 2):
         if paths_overlap(a, b):
             raise ValueError(f"replacement paths {first!r} and {second!r} overlap")
-    replacements = tuple(
-        _converted(model, path, value) if convert else value
-        for _, path, value in entries
-    )
+    return entries
+
+
+def _replace_entries(model, entries, replacements):
     return eqx.tree_at(
         lambda tree: tuple(resolve(tree, path) for _, path, _ in entries),
         model,
         replacements,
         is_leaf=_is_none,
     )
+
+
+def _destination_node(previous, value):
+    """Match leaves by relative path while retaining replacement metadata."""
+    destinations = dict(jax.tree.leaves_with_path(previous))
+    leaves, tree = jax.tree.flatten_with_path(value)
+    converted = None
+    result = []
+    for key, leaf in leaves:
+        destination = destinations.get(key)
+        if eqx.is_array(destination) and eqx.is_array_like(leaf):
+            leaf = jnp.asarray(leaf, dtype=destination.dtype)
+        else:
+            if converted is None:
+                converted = dict(jax.tree.leaves_with_path(canonical_tree(value)))
+            leaf = converted[key]
+        result.append(leaf)
+    return jax.tree.unflatten(tree, result)
+
+
+def apply_writes(
+    model, writes: Mapping[str, Any], *, scope: Iterable[str] | None, conversion: str
+):
+    """Apply a fit or field block's disjoint replacements simultaneously.
+
+    Args:
+        model: Original model for every path lookup, including name keys.
+        writes: Replacement nodes by path, in the destination's physical units.
+        scope: Allowed paths and their descendants, or None for unrestricted
+            writes. The empty path permits the entire model.
+        conversion: "destination" casts matching leaves to their original
+            dtypes and canonicalizes new leaves. "prepared" uses values as
+            supplied. Neither runs field constructors.
+
+    Returns:
+        Updated model, or the model itself for empty writes.
+
+    Raises:
+        ValueError: For unknown conversion, overlap, aliases or escaped scope.
+    """
+    if conversion not in ("destination", "prepared"):
+        raise ValueError(f"unknown write conversion {conversion!r}")
+    if not writes:
+        return model
+    entries = _disjoint_entries(model, writes)
+    if scope is not None:
+        if isinstance(scope, str):
+            scope = (scope,)
+        allowed = tuple(canonical_path(model, path) for path in scope)
+        for original, path, _ in entries:
+            if not any(
+                len(root) <= len(path) and paths_overlap(root, path) for root in allowed
+            ):
+                raise ValueError(f"write {original!r} outside declared scope {allowed}")
+    replacements = tuple(
+        _destination_node(resolve(model, path), value)
+        if conversion == "destination"
+        else value
+        for _, path, value in entries
+    )
+    return _replace_entries(model, entries, replacements)
 
 
 def apply_at(model, path: str, fn: Callable[[Any], Any]):

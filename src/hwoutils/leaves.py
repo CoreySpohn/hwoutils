@@ -57,6 +57,7 @@ __all__ = [
     "HostGrid",
     "HostTable",
     "LeafViolation",
+    "as_array_leaf",
     "as_bulk_leaf",
     "as_complex_leaf",
     "as_float_leaf",
@@ -70,6 +71,7 @@ __all__ = [
     "is_owned",
     "is_param",
     "is_traced",
+    "optional",
     "require_range",
     "require_tree",
 ]
@@ -1134,3 +1136,36 @@ class HostGrid(HostTable):
         v = self._values
         span = f"{float(v[0])!r} to {float(v[-1])!r}" if v.size else "empty"
         return f"{type(self).__name__}({v.size} values, {span}, {self.digest})"
+
+
+def as_array_leaf(x: Any) -> jax.Array:
+    """Store an optical amplitude or discrete mask without changing its units.
+
+    Args:
+        x: Numeric array-like input, including complex fields or Boolean masks.
+
+    Returns:
+        A strong leaf preserving inexact device precision. Other values use
+        the checked kind and range conversion of as_leaf.
+    """
+    if _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact):
+        if jnp.finfo(x.dtype).dtype == np.float64:
+            require_float64("as_array_leaf")
+        return x
+    return as_leaf(x)
+
+
+def optional(converter: Callable) -> Callable:
+    """Adapt a field converter for optional optics and detector quantities.
+
+    Args:
+        converter: Single-value converter defining the units and dtype.
+
+    Returns:
+        A converter that leaves None unchanged and delegates every other value.
+    """
+
+    def convert(value):
+        return None if value is None else converter(value)
+
+    return convert

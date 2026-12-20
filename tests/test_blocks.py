@@ -15,6 +15,7 @@ from hwoutils.blocks import (
     block_order,
     check_ties,
     check_writers,
+    resolve_blocks,
 )
 from hwoutils.model_paths import ancestors, assign, join, paths_overlap, resolve
 
@@ -452,3 +453,23 @@ def test_tie_claims_every_path_and_compares_by_layout():
     object.__setattr__(bounded, "bounds", "lower")
     walled = Tie("cams[0]", ("cams[1]",), bounded)
     assert walled.walls == ("value",) and not tie.same_map(walled)
+
+
+def test_resolved_block_paths(named_parent):
+    """Fails if ownership, read order or a writer conflict depends on spelling."""
+    first = "nodes[first].a"
+    second = "nodes[second].a"
+    indexed = "nodes[0].a"
+    reader = _Block(second, reads=(first,), writes=(second,))
+    writer = _Block(indexed, writes=(first,))
+    entries = resolve_blocks(named_parent, {second: reader, first: writer})
+    assert entries[1].key == first and entries[1].canonical_key == indexed
+    assert entries[0].reads == (first,) and entries[0].canonical_reads == (indexed,)
+    assert block_order(entries) == (first, second)
+    with pytest.raises(ValueError, match="two writers"):
+        check_writers(entries, (indexed,))
+    with pytest.raises(ValueError, match="first"):
+        resolve_blocks(named_parent, {first: _Block(first, writes=(second, first))})
+    cyclic = _Block(first, reads=(second,), writes=(indexed,))
+    with pytest.raises(ValueError, match="cycle"):
+        block_order(resolve_blocks(named_parent, {first: cyclic, second: reader}))

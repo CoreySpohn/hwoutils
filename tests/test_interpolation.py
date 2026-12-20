@@ -305,3 +305,83 @@ def test_host_knot_coordinates_names_itself_for_a_non_floating_dtype():
     """Fails if a dtype that has no floating NumPy form raises an unrelated error."""
     with pytest.raises(ValueError, match="host_knot_coordinates"):
         host_knot_coordinates(HOST_KNOTS, np.int32)
+
+
+def test_compensated_bracket(precision):
+    """Fails if a host residual disappears, the wrong interval supplies the
+    derivative, or cancellation erases a small complex endpoint.
+
+    Midpoints and slopes are dyadic, so exact equality is expected.
+    """
+    gap = np.spacing(np.float32(1)).item()
+    table = jnp.asarray([[4, 8, 0], [2, 6, 10]], dtype=precision) * (1 + 1j)
+    query = np.array([1 + gap / 2, 1 + 1.5 * gap])
+    knots = np.array([1, 1 + gap, 1 + 2 * gap])
+    tight = HostGrid([1 - gap / 4, 1 + gap / 4, 1 + gap / 2])
+    x = jnp.asarray(1, dtype=precision)
+
+    @jax.jit
+    def reads(q, device_knots, samples):
+        return (
+            interp_linear(query, HostGrid(knots), samples, axis=-1, tail="clamp"),
+            interp_linear(query, device_knots, samples, axis=-1, tail="clamp"),
+            interp_linear(q, tight, samples, axis=1, tail="clamp"),
+        )
+
+    host, mixed, narrow = reads(x, knots.astype(precision), table)
+    for actual in (host, mixed):
+        np.testing.assert_array_equal(actual, np.array([[6, 4], [4, 8]]) * (1 + 1j))
+    np.testing.assert_array_equal(narrow, np.array([6, 4]) * (1 + 1j))
+
+    @jax.jit
+    def read(q, f):
+        return interp_linear(q, HostGrid([0, 1, 3]), f, axis=1, tail="clamp")
+
+    if precision == np.float64:
+        assert_precision_closed(read, jnp.float32(1), table.astype(jnp.complex64))
+    _, slope = jax.jvp(read, (x, table), (jnp.ones_like(x), jnp.zeros_like(table)))
+    np.testing.assert_array_equal(slope, np.array([-4, 2]) * (1 + 1j))
+    small = precision.type(np.finfo(precision).eps / 8)
+    np.testing.assert_array_equal(read(3, np.array([[1, 1, small]])), [small])
+    _, tangent = jax.jvp(lambda f: read(x, f), (table,), (table,))
+    np.testing.assert_array_equal(tangent, table[:, 1])
+
+
+def test_actuator_gather(precision):
+    """Fails if adjacent actuators share a bracket or lose trailing channels.
+
+    Compare the source pointwise gather to separate scalar reads. Six roundings
+    cover local differences, the quotient and the weighted sum.
+    """
+    q = np.array([[0.25, 2.5], [-1, 4]], dtype=precision)
+    knots = np.array([0, 1, 3], dtype=precision)
+    table = np.arange(24, dtype=precision).reshape(3, 2, 2, 2)
+
+    @jax.jit
+    def gather(x, xp, y):
+        return interp_linear(x, xp, y, axis=0, pointwise=True, tail="clamp")
+
+    actual = gather(q, knots, table)
+    expected = np.empty_like(table[0])
+    for y, x, c in np.ndindex(expected.shape):
+        expected[y, x, c] = np.interp(q[y, x], knots, table[:, y, x, c])
+    np.testing.assert_allclose(
+        actual, expected, rtol=0, atol=float(ulps(6, table.max()))
+    )
+    singleton = gather(q, knots[:1], table[:1])
+    np.testing.assert_array_equal(singleton, table[0])
+
+
+def test_axis_tails(precision):
+    """Fails for implicit tails, swapped fills or extrapolation from a flat clamp."""
+    knots = [0, 1]
+    samples = np.array([[2, 4], [1, 5]], dtype=precision)
+    q = [-1, 2]
+    actual = interp_linear(q, knots, samples, axis=1, left=-2, right="extrapolate")
+    np.testing.assert_array_equal(actual, [[-2, -2], [6, 9]])
+    with pytest.raises(ValueError, match="outside"):
+        interp_linear(q, knots, samples, axis=1, tail="raise")
+    with pytest.raises(ValueError, match="policy"):
+        interp_linear(q, knots, samples, axis=1)
+    with pytest.raises(ValueError, match="increasing"):
+        interp_linear(q, [1, 1], samples, axis=1, tail=0)

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import hwoutils
+from hwoutils.leaves import HostGrid
 
 
 def test_owner_precision(precision):
@@ -182,3 +183,17 @@ def test_host_build_refuses_underflow():
     """Fails if narrowing silently flushes a nonzero value to zero."""
     with pytest.raises(ValueError, match="underflow"):
         hwoutils.host_build(lambda: np.array([1e-300]), dtype="float32")
+
+
+def test_operand_width(precision):
+    """Fails if a count, weak sequence or static grid widens a computation."""
+    field = jnp.ones(2, dtype=np.float32)
+    assert hwoutils.promoted_dtype() == precision
+    assert (
+        hwoutils.promoted_dtype(field, [1.0, 2.0], np.int64(3), HostGrid([1, 2]))
+        == np.float32
+    )
+    assert hwoutils.promoted_dtype(field, [1j, 2]) == np.complex64
+    assert hwoutils.promoted_dtype(field, np.float64(2)) == precision
+    assert hwoutils.precision_of(()) == precision
+    assert hwoutils.precision_of((field, jnp.ones(1, np.complex64))) == np.float32

@@ -7,6 +7,7 @@ import pytest
 from scipy.signal import correlate2d
 
 import hwoutils
+from hwoutils.testing import ulps
 
 
 def test_matches_scipy(precision):
@@ -150,3 +151,26 @@ def test_non_floating_image_is_refused(dtype):
     """A float kernel cast to an integer image would truncate to zero."""
     with pytest.raises(ValueError, match="floating-point"):
         hwoutils.correlate_separable(np.ones((3, 4), dtype=dtype), [0.5], [0.5])
+
+
+def test_filter_edges(precision):
+    """Fails if symmetric Gaussian taps see zero padding instead of reflection.
+
+    Compare to the two source valid convolutions, allowing six roundings per
+    three-term pass at the ramp peak.
+    """
+    ramp = np.arange(12, dtype=precision).reshape(3, 4)
+    kernel = np.array([1, 2, 1], dtype=precision) / 4
+    expected = ramp
+    for axis in (1, 0):
+        expected = np.apply_along_axis(
+            lambda row: np.convolve(
+                np.pad(row, 1, mode="reflect"), kernel, mode="valid"
+            ),
+            axis,
+            expected,
+        )
+    actual = hwoutils.correlate_separable(ramp, kernel, kernel, mode="reflect")
+    np.testing.assert_allclose(
+        actual, expected, rtol=0, atol=float(ulps(12, ramp.max()))
+    )

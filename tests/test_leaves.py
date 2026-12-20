@@ -22,6 +22,7 @@ from hwoutils.jax_config import dtype_tag, float_dtype
 from hwoutils.leaves import (
     HostGrid,
     HostTable,
+    as_array_leaf,
     as_bulk_leaf,
     as_complex_leaf,
     as_float_leaf,
@@ -32,6 +33,7 @@ from hwoutils.leaves import (
     is_concrete,
     is_foreign,
     is_owned,
+    optional,
     require_range,
     require_tree,
 )
@@ -864,3 +866,20 @@ def test_require_range_compares_in_the_values_own_dtype():
 def test_require_range_names_the_argument_for_a_non_number(bad):
     with pytest.raises(TypeError, match="n_things must be a real number"):
         require_range("n_things", bad, 0.0, 1.0)
+
+
+def test_leaf_converters(precision):
+    """Fails if an optional converter widens a pupil, loses masks or wraps counts."""
+    convert = optional(as_array_leaf)
+    assert convert(None) is None
+    for dtype in (np.float32, np.complex64):
+        pupil = jnp.ones(2, dtype=dtype)
+        assert convert(pupil) is pupil
+    weak = convert(jnp.asarray(1.0))
+    assert weak.dtype == precision and not weak.weak_type
+    assert convert([True, False]).dtype == np.bool_
+    assert optional(as_float_leaf)(2).dtype == precision
+    with pytest.raises(ValueError, match="do not fit"):
+        convert(2**80)
+    with pytest.raises(TypeError, match="PRNG"):
+        convert(jax.random.key(0))

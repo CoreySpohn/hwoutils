@@ -11,6 +11,11 @@ _EXPONENT_UM_K = h * c / (k_B * um2m)
 _PHOTON_PREFACTOR = 2 * c * nm2m / um2m**4
 
 
+def _planck_exponent(wavelength_um, temperature_k):
+    """Dimensionless inverse temperature at a wavelength in micrometers."""
+    return _EXPONENT_UM_K / (wavelength_um * jnp.asarray(temperature_k))
+
+
 def planck_photon_radiance(wavelength_nm, temperature_k):
     """Return Planck radiance in photons/s/m^2/nm/sr.
 
@@ -32,7 +37,7 @@ def planck_photon_radiance(wavelength_nm, temperature_k):
         Photon radiance [photons/s/m^2/nm/sr], with the broadcast shape of the inputs.
     """
     wavelength_um = jnp.asarray(wavelength_nm) * nm2um
-    exponent = _EXPONENT_UM_K / (wavelength_um * jnp.asarray(temperature_k))
+    exponent = _planck_exponent(wavelength_um, temperature_k)
     decay = jnp.exp(-exponent / 2)
     amplitude = math.sqrt(_PHOTON_PREFACTOR) / wavelength_um**2 * decay
     return amplitude**2 / -jnp.expm1(-exponent)
@@ -62,3 +67,34 @@ def brightness_temperature(wavelength_nm, photon_radiance):
         - jnp.log(jnp.asarray(photon_radiance))
     )
     return (_EXPONENT_UM_K / wavelength_um) / jnp.logaddexp(0.0, log_ratio)
+
+
+def log_planck_occupation(wavelength_nm, temperature_k):
+    """Compute the log occupation used in blackbody contrast ratios.
+
+    Args:
+        wavelength_nm: Positive wavelength in nm.
+        temperature_k: Positive temperature in K.
+
+    Returns:
+        Natural log of the dimensionless photon occupation, including
+        the Wien tail where the occupation itself would underflow.
+    """
+    wavelength_um = jnp.asarray(wavelength_nm) * nm2um
+    exponent = _planck_exponent(wavelength_um, temperature_k)
+    return -exponent - jnp.log(-jnp.expm1(-exponent))
+
+
+def dilute_surface_flux(surface_flux, radius_m, distance_m):
+    """Scale a stellar atmosphere's surface spectrum to the observer.
+
+    Args:
+        surface_flux: Flux per surface area, already integrated over angle.
+        radius_m: Emitting radius in meters.
+        distance_m: Observer distance in meters.
+
+    Returns:
+        Flux in the input units scaled by squared angular radius. Only
+        radiance needs an additional factor of pi.
+    """
+    return jnp.asarray(surface_flux) * (jnp.asarray(radius_m) / distance_m) ** 2

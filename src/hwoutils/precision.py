@@ -304,3 +304,25 @@ def host_build(
             lambda x: _cast_host_leaf(x, target) if _is_float_leaf(x) else x,
             product,
         )
+
+
+def promoted_dtype(*operands) -> np.dtype:
+    """Choose a computation dtype for spectral, field or timing arithmetic.
+
+    Args:
+        *operands: Selected numeric inputs in any units. Python sequences
+            retain weak scalar promotion. Integer counts, masks and static
+            host grids do not set the precision.
+
+    Returns:
+        JAX promotion of inexact operands with a weak real fallback.
+        Complex operands retain their complex kind.
+    """
+    selected = []
+    for value in jax.tree.leaves(operands):
+        if isinstance(value, (float, complex)) or (
+            isinstance(value, (jax.Array, np.ndarray, np.generic))
+            and jnp.issubdtype(value.dtype, jnp.inexact)
+        ):
+            selected.append(value)
+    return jnp.result_type(0.0, *selected)

@@ -12,6 +12,7 @@ from hwoutils.leaves import as_float_leaf
 from hwoutils.model_paths import (
     ancestors,
     apply_at,
+    apply_writes,
     assign,
     assign_many,
     canonical_path,
@@ -303,3 +304,47 @@ def test_scale_at_refuses_non_inexact_leaves(named_model):
             scale_at(named_model, path, 2.0)
     with pytest.raises(TypeError, match="real scale factor"):
         scale_at(named_model, "stages[mask].op.shift", 1j)
+
+
+def test_atomic_writes(named_model):
+    """Fails if aliases, scope escapes or insertion order permit an overwrite."""
+    model = named_model
+    scope = ("stages[mask].op", "optional")
+    write = "stages[1].op.shift"
+
+    def apply(writes):
+        return apply_writes(model, writes, scope=scope, conversion="prepared")
+
+    assert apply({}) is model
+    assert apply_writes(model, {"": None}, scope=("",), conversion="prepared") is None
+    left = apply({write: 4.0, "optional": 5})
+    right = apply({"optional": 5, write: 4.0})
+    assert eqx.tree_equal(left, right)
+    assert resolve(left, write) == 4 and left.optional == 5 and left.spare is None
+    for other in ("stages[mask].op.shift", "stages[mask].op"):
+        for a, b in ((write, other), (other, write)):
+            with pytest.raises(ValueError, match="overlap"):
+                apply({a: 1, b: 2})
+    for escaped in ("stages[1]", "stages[mask_extra].op"):
+        with pytest.raises(ValueError, match="outside"):
+            apply({escaped: 1})
+
+
+def test_destination_conversion(named_model, precision):
+    """Fails if subtree writes widen existing leaves or lose a fit derivative."""
+    node = {"real": jnp.float32(1), "nested": (jnp.complex64(1j),)}
+    model = assign(named_model, "optional", node)
+
+    def replace(x):
+        value = {"nested": (x * 1j,), "real": x, "new": 2.0}
+        return apply_writes(
+            model, {"optional": value}, scope=("optional",), conversion="destination"
+        ).optional
+
+    x = jnp.asarray(3, dtype=precision)
+    result, tangent = jax.jvp(replace, (x,), (jnp.ones_like(x),))
+    assert result["nested"][0].dtype == jnp.complex64
+    assert result["real"].dtype == jnp.float32
+    assert result["new"].dtype == precision
+    assert tangent["nested"][0] == 1j and tangent["real"] == 1
+    assert tangent["new"] == 0

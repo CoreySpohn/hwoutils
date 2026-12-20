@@ -19,6 +19,8 @@ import jax.numpy as jnp
 from jax import Array, jit, lax
 from jax.typing import ArrayLike
 
+from hwoutils.kernels import _keys_taps
+
 
 def _nonempty_prod(arrs: Sequence[Array]) -> Array:
     return functools.reduce(operator.mul, arrs)
@@ -75,14 +77,9 @@ def _cubic_indices_and_weights(coordinate: Array) -> list[tuple[Array, Array]]:
     """
     lower = jnp.floor(coordinate)
     idx = lower.astype(jnp.int32)
-    t = coordinate - lower
-    t2 = t * t
-    t3 = t2 * t
+    taps = _keys_taps(coordinate - lower)
     return [
-        (idx - 1, -0.5 * t + t2 - 0.5 * t3),
-        (idx, 1.0 - 2.5 * t2 + 1.5 * t3),
-        (idx + 1, 0.5 * t + 2.0 * t2 - 1.5 * t3),
-        (idx + 2, -0.5 * t2 + 0.5 * t3),
+        (idx + offset, tap) for offset, tap in zip((-1, 0, 1, 2), taps, strict=True)
     ]
 
 

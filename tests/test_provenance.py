@@ -4,6 +4,8 @@ import dataclasses
 import enum
 import hashlib
 import os
+import subprocess
+import sys
 import warnings
 from collections import namedtuple
 from functools import partial
@@ -702,3 +704,70 @@ def test_absent_is_not_an_ordinary_string():
     assert named != sentinel
     with pytest.raises(prov.StampMismatchError, match="instrument"):
         prov.check_stamps(named, sentinel, what="p")
+
+
+def test_identity_coverage():
+    """Fails if typed leaf bytes and static structure cannot be checked separately."""
+    base = _WithStatic(jnp.ones(2))
+    values = dataclasses.replace(base, x=jnp.zeros(2))
+    structure = dataclasses.replace(base, knots=HostGrid([1, 2]))
+    for coverage in ("structure", "values", "full"):
+        stamp = partial(prov.stamp_tree, coverage=coverage)
+        assert (stamp(base) == stamp(values)) == (coverage == "structure")
+        assert (stamp(base) == stamp(structure)) == (coverage == "values")
+        assert stamp({"a": base}) != stamp({"b": base})
+        assert stamp(base, label="a") != stamp(base, label="b")
+    geometry = dataclasses.replace(base, geometry=_Geometry((3, 2), _Band(0.0, 1.0)))
+    assert prov.stamp_tree(base, coverage="structure") != prov.stamp_tree(
+        geometry, coverage="structure"
+    )
+    full = partial(prov.stamp_tree, coverage="full")
+    assert full(base) != prov.stamp_tree(base)
+    assert len({full(x) for x in ([], (), {}, None, {"a": None}, {"a": []})}) == 6
+    assert full({1: "a", "1": "b"}) == full({"1": "b", 1: "a"})
+    assert full({1: "a"}) != full({"1": "a"})
+    assert full(("a,b", "c")) != full(("a", "b,c"))
+    assert full(jnp.asarray(1.0)) != full(jnp.ones(()))
+    assert full(np.array([1], ">i4")) != full(np.array([1], "<i4"))
+    key = jax.random.key(0)
+    assert full(key) != full(jax.random.key_data(key))
+    assert full(key) != full(jax.random.key(1))
+    assert full(dataclasses.replace(base, note=prov.ABSENT)) != full(
+        dataclasses.replace(base, note="absent")
+    )
+    seen = []
+
+    def trace(x):
+        seen.append(full(dataclasses.replace(base, note=_Band(1.0, x))))
+        return x
+
+    jax.eval_shape(trace, base.x)
+    assert seen == [prov.UNKNOWN]
+
+
+def test_stamp_restart():
+    """Fails if a callable lacks a version or the digest depends on process state."""
+    stamp = partial(prov.stamp_tree, coverage="full", label="example")
+    facts = {1: prov.stamp_value, "key": jax.random.key(0), "empty": ()}
+    expected = stamp(facts, producer_version="1")
+    child = """
+import jax
+from hwoutils import provenance as p
+facts = {"key":jax.random.key(0), "empty":(), 1:p.stamp_value}
+print(p.stamp_tree(facts,coverage="full",label="example",producer_version="1"))
+"""
+    assert (
+        subprocess.check_output([sys.executable, "-c", child], text=True).strip()
+        == expected
+    )
+    assert stamp(facts, producer_version="2") != expected
+    assert stamp({**facts, 1: prov.stamp_tree}, producer_version="1") != expected
+    with pytest.raises(TypeError, match="producer_version"):
+        stamp(facts)
+
+    def closure():
+        return facts
+
+    for unknown in (lambda: 0, closure, partial(prov.stamp_value, label="x")):
+        with pytest.raises(TypeError, match="identity"):
+            stamp(unknown, producer_version="1")
