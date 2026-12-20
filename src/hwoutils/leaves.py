@@ -434,7 +434,8 @@ def _walk(
     stack = [((), tree, False)]
     while stack:
         path, node, allowed = stack.pop()
-        allowed = allowed or jax.tree_util.keystr(path) in bulk
+        if bulk and not allowed:
+            allowed = jax.tree_util.keystr(path) in bulk
         fields = frozenset()
         if isinstance(node, eqx.Module):
             if path and not enter(node):
@@ -848,7 +849,7 @@ class HostTable:
         sha = hashlib.sha256()
         sha.update(array.dtype.str.encode())
         sha.update(repr(array.shape).encode())
-        sha.update(np.ascontiguousarray(array).tobytes())
+        sha.update(np.ascontiguousarray(array))
         return sha.digest()
 
     def __setattr__(self, name, value) -> None:
@@ -1086,7 +1087,7 @@ class HostGrid(HostTable):
     @staticmethod
     def _hash(array: np.ndarray) -> bytes:
         """SHA-256 of the float64 bytes."""
-        return hashlib.sha256(array.tobytes()).digest()
+        return hashlib.sha256(np.ascontiguousarray(array)).digest()
 
     def __reduce__(self):
         """Pickle by value, rebuilding through the constructor.

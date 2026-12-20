@@ -128,11 +128,15 @@ def test_two_writers_of_one_path_are_refused():
 
 
 def test_blocks_run_after_the_blocks_that_write_what_they_read():
-    """Fails if a block would read a path before another block has written it."""
+    """Fails if a reader precedes its writer or ready blocks lose mapping order."""
     orbit, mass = _orbit(), _mass()
     expected = (mass.owns, "dynamics.orbits")
     assert block_order({"dynamics.orbits": orbit, mass.owns: mass}) == expected
     assert block_order({mass.owns: mass, "dynamics.orbits": orbit}) == expected
+    # Once mass runs, orbit wins the tie with the already ready block.
+    other = _Block("other", writes=("other",))
+    blocks = {block.owns: block for block in (orbit, mass, other)}
+    assert block_order(blocks) == (*expected, other.owns)
 
 
 def test_a_read_cycle_is_refused():

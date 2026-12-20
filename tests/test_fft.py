@@ -13,6 +13,7 @@ import pytest
 
 from hwoutils import fft
 from hwoutils.fft import fft_shift, fft_shift_1d, get_pad_info
+from hwoutils.testing import ulps
 
 
 @pytest.fixture()
@@ -147,12 +148,19 @@ def _unreduced_fft_shift(image, shift_pixels, axis, backend):
     ids=["float64", "complex128"],
 )
 def test_strong_shift_matches_head(axis, backend, shift_pixels):
+    """Fails if a strong shift loses precision or changes the shifted image.
+
+    JAX transforms the float32 image before the ramp promotes it to float64.
+    Changing the FFT batch size moved the result by at most 1.29e-6, below
+    one float32 rounding unit at the input peak of 41.
+    """
     image = np.arange(42, dtype=np.float32).reshape(6, 7)
     expected = _unreduced_fft_shift(image, shift_pixels, axis, backend)
     shifted = _shift(image, shift_pixels, axis, backend)
 
     assert shifted.dtype == expected.dtype == np.float64
-    np.testing.assert_array_equal(shifted, expected)
+    atol = float(ulps(1, image.max())) if backend == "jax" else 0
+    np.testing.assert_allclose(shifted, expected, rtol=0, atol=atol)
 
 
 @pytest.mark.parametrize("shape", [(), (1,)], ids=["scalar", "vector"])

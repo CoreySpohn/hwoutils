@@ -7,7 +7,7 @@ import pytest
 
 from hwoutils.fft import fft_shear_setup, fft_shear_x, fft_shift_1d, get_pad_info
 from hwoutils.map_coordinates import map_coordinates
-from hwoutils.transforms import rotate_image
+from hwoutils.transforms import rotate_image, shift_image
 
 
 @pytest.mark.float64_only(reason="Analytic Gaussian reference at rtol=1e-9")
@@ -70,6 +70,19 @@ def test_numpy_shift_uses_actual_fft_length(shape, axis):
     expected[12 + (axis == 0), 13 + (axis == 1)] = 1.0
     actual = fft_shift_1d(source, 1.0, axis)
     np.testing.assert_allclose(actual, expected, atol=1e-14)
+
+
+@pytest.mark.parametrize("order,mode", [(0, "wrap"), (1, "mirror"), (3, "constant")])
+def test_shift_matches_dense_coordinates(order, mode, precision):
+    """Fails if broadcast shifts pair the wrong axes or lose boundary taps.
+
+    Integer samples and dyadic offsets keep every weighted sum exact.
+    """
+    image = np.arange(28, dtype=precision).reshape(4, 7)
+    y, x = np.indices(image.shape, dtype=precision)
+    expected = map_coordinates(image, [y - 1.25, x + 0.75], order, mode, cval=-1)
+    actual = shift_image(image, 1.25, -0.75, order, mode, cval=-1)
+    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("order,expected", [(0, 10), (1, 6), (3, 6)])

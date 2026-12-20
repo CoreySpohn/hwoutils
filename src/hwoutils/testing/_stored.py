@@ -185,33 +185,33 @@ def stored_reference(
                 kept = {k: old[k] for k in old.files if not k.startswith(prefix)}
         path.parent.mkdir(parents=True, exist_ok=True)
         _write(path, {**kept, **computed})
-    with np.load(path) as stored:
-        expected = {
-            k: stored[k]
-            for k in stored.files
-            if k.startswith(prefix) and (name is not None or "/" not in k)
-        }
     pick = (
         bounds
         if callable(bounds) and not isinstance(bounds, PeakUlps | PeakRtol)
         else None
     )
     failures, ratios = [], {}
-    for key in sorted(set(expected) | set(computed)):
-        short = key.removeprefix(prefix)
-        if key not in expected:
-            failures.append(f"{short}: computed but not stored")
-        elif key not in computed:
-            failures.append(f"{short}: stored but not computed")
-        else:
-            bound = pick(short) if pick else bounds
-            problem, ratios[short] = _compare(
-                short, computed[key], expected[key], bound
-            )
-            if problem:
-                failures.append(
-                    f"{short}: {problem} (worst {ratios[short]:.3g} bounds)"
+    with np.load(path) as stored:
+        expected = {
+            k
+            for k in stored.files
+            if k.startswith(prefix) and (name is not None or "/" not in k)
+        }
+        for key in sorted(expected | computed.keys()):
+            short = key.removeprefix(prefix)
+            if key not in expected:
+                failures.append(f"{short}: computed but not stored")
+            elif key not in computed:
+                failures.append(f"{short}: stored but not computed")
+            else:
+                bound = pick(short) if pick else bounds
+                problem, ratios[short] = _compare(
+                    short, computed[key], stored[key], bound
                 )
+                if problem:
+                    failures.append(
+                        f"{short}: {problem} (worst {ratios[short]:.3g} bounds)"
+                    )
     if failures:
         where = f"{path.name}" + ("" if name is None else f" lane {name}")
         raise AssertionError(

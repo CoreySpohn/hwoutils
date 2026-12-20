@@ -34,6 +34,16 @@ def get_pad_info(image, pad_factor):
     return int(pad_factor * image.shape[0])
 
 
+def _shift_padding(image, axis, pad_factor):
+    """Return pad widths and the crop for independent FFT lines along one axis."""
+    n_pad = get_pad_info(image, pad_factor)
+    widths = [(0, 0), (0, 0)]
+    widths[axis] = (n_pad, n_pad)
+    crop = [slice(None), slice(None)]
+    crop[axis] = slice(n_pad, n_pad + image.shape[axis])
+    return widths, tuple(crop)
+
+
 def _reduce_float_shift(shift_pixels, n, xp):
     if shift_pixels.dtype.itemsize < 4:
         shift_pixels = shift_pixels.astype(xp.float32)
@@ -71,12 +81,12 @@ def _jax_phase_ramp(n, shift_pixels, real_dtype):
 def _fft_shift_axis(image, shift_pixels, axis, pad_factor=_DEFAULT_PAD_FACTOR):
     """Shift an image along one axis by a Fourier phase ramp (JAX, no clamp).
 
-    Pads each side by ``pad_factor`` times the height, shifts, and crops back.
+    Pads both ends of the shift axis by ``pad_factor`` times the height.
     A zero ``pad_factor`` shifts an already padded array in place.
     """
-    n_pad = get_pad_info(image, pad_factor)
+    widths, crop = _shift_padding(image, axis, pad_factor)
     pad_val = jnp.zeros((), dtype=image.dtype)
-    padded = lax.pad(image, pad_val, [(n_pad, n_pad, 0), (n_pad, n_pad, 0)])
+    padded = lax.pad(image, pad_val, [(lo, hi, 0) for lo, hi in widths])
     padded = jnp.fft.fft(padded, axis=axis)
 
     phase_ramp = _jax_phase_ramp(padded.shape[axis], shift_pixels, padded.real.dtype)
@@ -85,7 +95,7 @@ def _fft_shift_axis(image, shift_pixels, axis, pad_factor=_DEFAULT_PAD_FACTOR):
     padded = jnp.fft.ifft(padded, axis=axis)
     if not jnp.iscomplexobj(image):
         padded = jnp.real(padded)
-    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+    return padded[crop]
 
 
 def _fft_shift_clamped(image, shift_pixels, axis, clamp):
@@ -161,8 +171,8 @@ def fft_shift_1d(image, shift_pixels, axis):
     Returns:
         Shifted image with same shape as input.
     """
-    n_pad = get_pad_info(image, _DEFAULT_PAD_FACTOR)
-    padded = np.pad(image, n_pad, mode="constant")
+    widths, crop = _shift_padding(image, axis, _DEFAULT_PAD_FACTOR)
+    padded = np.pad(image, widths, mode="constant")
     padded = np.fft.fft(padded, axis=axis)
 
     n = padded.shape[axis]
@@ -179,16 +189,11 @@ def fft_shift_1d(image, shift_pixels, axis):
     freqs = np.fft.fftfreq(n)
     phase_ramp = np.exp(-2j * np.pi * freqs * shift_pixels)
 
-    if axis == 1:
-        phase_ramp = np.tile(phase_ramp, (padded.shape[0], 1))
-    else:
-        phase_ramp = np.tile(phase_ramp, (padded.shape[1], 1)).T
-
-    padded = padded * phase_ramp
+    padded = padded * (phase_ramp if axis == 1 else phase_ramp[:, None])
     padded = np.fft.ifft(padded, axis=axis)
     if not np.iscomplexobj(image):
         padded = np.real(padded)
-    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+    return padded[crop]
 
 
 def fft_shift(image, x=0, y=0):

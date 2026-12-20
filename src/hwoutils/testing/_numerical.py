@@ -1,7 +1,7 @@
 """Numerical assertions for tests of dtype-closed computations."""
 
 from collections.abc import Callable, Iterator
-from inspect import signature, unwrap
+from inspect import unwrap
 
 import equinox as eqx
 import jax
@@ -12,7 +12,7 @@ from jax.extend.source_info_util import SourceInfo, summarize
 
 from hwoutils.leaves import canonical, require_range
 from hwoutils.numerics import roundoff
-from hwoutils.precision import complex_of, require_float64
+from hwoutils.precision import require_float64
 
 _WIDE_DTYPES = {np.dtype("float64"), np.dtype("complex128")}
 
@@ -89,33 +89,6 @@ def assert_precision_closed(fn: Callable, *args) -> None:
         raise AssertionError(f"{location or source}: precision widened to {dtype}")
 
 
-def _narrow_args(args):
-    if "precision" in signature(canonical).parameters:
-        return canonical(args, precision="float32")
-
-    # TODO: Use canonical directly once its precision argument is available.
-    float32 = np.dtype("float32")
-    complex64 = complex_of(float32)
-
-    def narrow(leaf):
-        if isinstance(leaf, float | complex):
-            return (
-                complex64.type(leaf)
-                if isinstance(leaf, complex)
-                else float32.type(leaf)
-            )
-        dtype = getattr(leaf, "dtype", None)
-        if dtype is None:
-            return leaf
-        if dtype == np.dtype("float64"):
-            return leaf.astype(float32)
-        if dtype == np.dtype("complex128"):
-            return leaf.astype(complex64)
-        return leaf
-
-    return jax.tree.map(narrow, args)
-
-
 def precision_pair(
     fn: Callable, args64: tuple, *, bound: float, scale: float | None = None
 ) -> None:
@@ -139,7 +112,8 @@ def precision_pair(
     if scale is not None:
         require_range("The comparison scale", scale, 0.0)
     reference, structure = jax.tree.flatten_with_path(fn(*args64))
-    candidate, candidate_structure = jax.tree.flatten(fn(*_narrow_args(args64)))
+    args32 = canonical(args64, precision="float32")
+    candidate, candidate_structure = jax.tree.flatten(fn(*args32))
     if structure != candidate_structure:
         raise AssertionError("The float32 and float64 outputs have different pytrees.")
     for (path, expected), actual in zip(reference, candidate, strict=True):

@@ -124,7 +124,7 @@ def shift_image(
         Shifted image with same shape as input.
     """
     ny, nx = image.shape
-    y_grid, x_grid = jnp.mgrid[:ny, :nx]
+    y_grid, x_grid = jnp.ogrid[:ny, :nx]
     coords = [y_grid - shift_y, x_grid - shift_x]
     return map_coordinates(image, coords, order=order, mode=mode, cval=cval)
 

@@ -353,13 +353,14 @@ def block_order(blocks: Mapping[str, AbstractBlock], *, model=None) -> tuple[str
         for k in keys
     }
     order: list[str] = []
-    while len(order) < len(keys):
-        ready = next(
-            (k for k in keys if k not in order and after[k] <= set(order)), None
-        )
+    while after:
+        ready = next((k for k, deps in after.items() if not deps), None)
         if ready is None:
             raise ValueError("blocks read each other's writes in a cycle")
         order.append(ready)
+        del after[ready]
+        for deps in after.values():
+            deps.discard(ready)
     return tuple(order)
 
 

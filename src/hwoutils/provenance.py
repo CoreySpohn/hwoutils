@@ -49,6 +49,16 @@ class Digest:
             raise ValueError("digest hex must contain 64 lowercase hexadecimal digits")
 
 
+def _array_buffer(array: np.ndarray) -> np.ndarray | bytes:
+    """Expose C-order bytes, including padding in strided structured records."""
+    if array.dtype.hasobject:
+        # Only stamp_value accepts object arrays, which cannot be viewed as bytes.
+        return array.tobytes()
+    # View each element before packing so even datetime and padded fields keep
+    # their raw bytes. The extra byte axis also works for zero-dimensional inputs.
+    return np.ascontiguousarray(array.view((np.uint8, array.itemsize)))
+
+
 def stamp_value(value: object, *, label: str = "") -> str:
     """Encode one concrete build fact as typed text.
 
@@ -91,7 +101,7 @@ def stamp_value(value: object, *, label: str = "") -> str:
         return f"grid:{len(value.values)}:sha256:{value._sha.hex()}"
     if isinstance(value, (np.ndarray, jax.Array)) and not is_traced(value):
         array = np.asarray(value)
-        digest = sha256(array.tobytes()).hexdigest()
+        digest = sha256(_array_buffer(array)).hexdigest()
         return f"array:{array.dtype.str}:{array.shape}:sha256:{digest}"
     if isinstance(value, tuple):
         items = (stamp_value(item, label=label) for item in value)
@@ -100,10 +110,11 @@ def stamp_value(value: object, *, label: str = "") -> str:
     raise TypeError(f"unsupported build fact for {label!r}: {type(value).__name__}")
 
 
-def _leaf_record(leaf: object, key: str, label: str) -> bytes:
-    """Digest preimage of one leaf: its key path, dtype, shape and bytes."""
+def _update_leaf(digest, leaf: object, key: str, label: str) -> None:
+    """Hash one leaf's header followed by its raw payload."""
     if isinstance(leaf, str):
-        kind, shape, data = "str", (), leaf.encode()
+        data = leaf.encode()
+        header = f"{key}|str|()|{len(data)}|"
     elif isinstance(
         leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
     ):
@@ -120,12 +131,14 @@ def _leaf_record(leaf: object, key: str, label: str) -> bytes:
                 f"unsupported leaf for {label!r} at {key!r}: "
                 f"{type(leaf).__name__} has no fixed-width array form"
             )
-        kind, shape, data = array.dtype.str, array.shape, array.tobytes()
+        header = f"{key}|{array.dtype.str}|{array.shape}|{array.nbytes}|"
+        data = _array_buffer(array)
     else:
         raise TypeError(
             f"unsupported leaf for {label!r} at {key!r}: {type(leaf).__name__}"
         )
-    return f"{key}|{kind}|{shape}|{len(data)}|".encode() + data
+    digest.update(header.encode())
+    digest.update(data)
 
 
 def _static_text(value: object, key: str, label: str) -> str:
@@ -216,7 +229,7 @@ def _walk(node: object, key: str, label: str, digest) -> None:
     )
     data = treedef.node_data()
     if data is None:
-        digest.update(_leaf_record(node, key, label))
+        _update_leaf(digest, node, key, label)
         return
     cls = type(node)
     if cls not in (dict, list, tuple):

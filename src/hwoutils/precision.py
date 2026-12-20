@@ -63,6 +63,9 @@ def precision_of(tree) -> np.dtype:
     Raises:
         PrecisionError: If floating leaves have different real precisions.
     """
+    if isinstance(tree, jax.Array):
+        return _precision_of_leaves((tree,))
+
     from hwoutils.leaves import _walk, is_foreign
 
     if is_foreign(tree):

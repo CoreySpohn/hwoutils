@@ -24,6 +24,8 @@ def test_owner_precision(precision):
     }
     assert hwoutils.float_dtype() == real
     assert hwoutils.precision_of(tree) == real
+    for array in (tree["field"], tree["index"], jnp.asarray(1.0)):
+        assert hwoutils.precision_of(array) == hwoutils.precision_of((array,))
     assert hwoutils.complex_of(real) == partner
     host = (np.ones(1, np.float32 if x64 else np.float64), 1.0, jnp.asarray(1.0))
     assert hwoutils.precision_of(host) == real

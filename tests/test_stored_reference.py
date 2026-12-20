@@ -177,7 +177,8 @@ def test_a_regeneration_value_other_than_one_raises(
 def test_single_lane_file_has_unprefixed_keys(tmp_path, monkeypatch):
     """Fails if a lane of None reads prefixed keys or regeneration keeps stale keys."""
     path = tmp_path / "single.npz"
-    np.savez(path, a=np.array([1.0, 2.0]), stale=np.array([1]))
+    # A stored-only key must be reported without loading its object array.
+    np.savez(path, a=np.array([1.0, 2.0]), stale=np.array([None]))
     with pytest.raises(AssertionError, match="stale: stored but not computed"):
         stored_reference(path, None, {"a": np.array([1.0, 2.0])}, PeakUlps(4), ENV)
     monkeypatch.setenv(ENV, "1")

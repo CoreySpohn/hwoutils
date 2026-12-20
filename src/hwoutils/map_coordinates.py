@@ -66,38 +66,13 @@ def _linear_indices_and_weights(coordinate: Array) -> list[tuple[Array, Array]]:
     return [(index, lower_weight), (index + 1, upper_weight)]
 
 
-def _keys_basis(t: Array) -> Array:
-    """Keys cubic convolution kernel with a = -0.5 (Catmull-Rom).
-
-    Piecewise cubic with compact support [-2, 2]:
-
-        inner (abs(t) <= 1):       1.5 abs(t)^3 - 2.5 abs(t)^2 + 1
-        outer (1 < abs(t) <= 2):  -0.5 abs(t)^3 + 2.5 abs(t)^2 - 4 abs(t) + 2
-        else:                     0
-
-    Properties:
-      - True interpolant: K(0) = 1, K(k) = 0 for non-zero integer k,
-        so evaluating at integer grid points returns the sample exactly.
-      - Partition of unity at integer grid spacing: sum over integer
-        shifts of K equals 1 for any offset. This reproduces constant
-        fields; it does not guarantee conservation under downsampling.
-      - Reproduces constants and linear functions exactly under
-        translation; reproduces quadratics on an interior uniform grid.
-      - Has small negative lobes (min value ~ -0.0625), so outputs can
-        be slightly negative even for non-negative inputs.
-    """
-    abs_t = jnp.abs(t)
-    inner = 1.5 * abs_t**3 - 2.5 * abs_t**2 + 1.0
-    outer = -0.5 * abs_t**3 + 2.5 * abs_t**2 - 4.0 * abs_t + 2.0
-    return jnp.where(
-        abs_t <= 1.0,
-        inner,
-        jnp.where(abs_t <= 2.0, outer, 0.0),
-    )
-
-
 def _cubic_indices_and_weights(coordinate: Array) -> list[tuple[Array, Array]]:
-    """4-tap Keys stencil: samples at floor(coord) + {-1, 0, 1, 2}."""
+    """Keys taps (a = -0.5, Catmull-Rom) at floor(x) + (-1, 0, 1, 2).
+
+    The weights sum to one and recover each sample at its grid point.
+    They reproduce linear and quadratic data on a uniform interior grid.
+    Negative lobes can cause undershoot, and downsampling need not conserve flux.
+    """
     lower = jnp.floor(coordinate)
     idx = lower.astype(jnp.int32)
     t = coordinate - lower

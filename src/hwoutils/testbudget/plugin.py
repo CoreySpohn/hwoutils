@@ -25,6 +25,7 @@ from hwoutils.testbudget.memory import GB, current_rss_bytes, peak_rss_bytes
 
 ABORT_EXIT_CODE = 97
 TOP_N = 5
+_ADDITIVE = ("compiles", "compile_s", "cache_loads", "backend_s", "lowered_bytes")
 
 
 def pytest_addoption(parser):
@@ -384,6 +385,25 @@ def fixture_charges(records: list[dict], instances: dict) -> None:
         rec["heaviest_fixture"] = heaviest[0]
 
 
+def _merge_metrics(total: dict, worker: dict) -> None:
+    """Add a worker's compile costs and union its program fingerprints."""
+    for key in _ADDITIVE:
+        field = f"module_{key}"
+        # Only compile counts are required in older worker payloads.
+        if key == "compiles":
+            total[key] += worker[key]
+            by_file = worker[field]
+        else:
+            total[key] += worker.get(key, 0)
+            by_file = worker.get(field, {})
+        merged = total[field]
+        for name, value in by_file.items():
+            merged[name] = merged.get(name, 0) + value
+    total["fingerprints"].update(worker.get("fingerprints", ()))
+    for name, found in worker.get("module_fingerprints", {}).items():
+        total["module_fingerprints"].setdefault(name, set()).update(found)
+
+
 class BudgetGuard:
     """Per-session state: measurements, violations, watchdog and ledger."""
 
@@ -730,6 +750,25 @@ class BudgetGuard:
                 "to a slower tier with a reason."
             )
 
+    def _local_metrics(self) -> dict:
+        """Snapshot process deltas and module costs without sharing mutable state."""
+        return {
+            "compiles": compiles.compile_count() - self._base_compiles,
+            "compile_s": compiles.compile_seconds() - self._base_compile_s,
+            "cache_loads": compiles.cache_hit_count() - self._base_loads,
+            "backend_s": compiles.backend_seconds() - self._base_backend_s,
+            "lowered_bytes": compiles.lowered_bytes() - self._base_size,
+            "module_compiles": dict(self.module_compiles),
+            "module_compile_s": dict(self.module_compile_s),
+            "module_cache_loads": dict(self.module_cache_loads),
+            "module_backend_s": dict(self.module_backend_s),
+            "module_lowered_bytes": dict(self.module_lowered_bytes),
+            "fingerprints": set(compiles.fingerprint_log()[self._base_fp :]),
+            "module_fingerprints": {
+                k: set(v) for k, v in self.module_fingerprints.items()
+            },
+        }
+
     def summary(self) -> dict:
         """Return the merged session summary, including worker results under xdist.
 
@@ -740,8 +779,7 @@ class BudgetGuard:
         """
         records = list(self.records)
         peak = peak_rss_bytes()
-        n_compiles = compiles.compile_count() - self._base_compiles
-        compile_s = compiles.compile_seconds() - self._base_compile_s
+        metrics = self._local_metrics()
         violations = (
             list(self.violations)
             + list(self.fixture_violations)
@@ -749,41 +787,14 @@ class BudgetGuard:
         )
         fixture_violations = list(self.fixture_violations)
         timing_violations = set(self.timing_violations)
-        module_compiles = dict(self.module_compiles)
-        module_compile_s = dict(self.module_compile_s)
-        module_cache_loads = dict(self.module_cache_loads)
-        module_backend_s = dict(self.module_backend_s)
-        module_lowered_bytes = dict(self.module_lowered_bytes)
-        backend_s = compiles.backend_seconds() - self._base_backend_s
-        lowered = compiles.lowered_bytes() - self._base_size
-        fingerprints = set(compiles.fingerprint_log()[self._base_fp :])
-        module_fingerprints = {k: set(v) for k, v in self.module_fingerprints.items()}
-        loads = compiles.cache_hit_count() - self._base_loads
         for worker in self.worker_summaries:
             records += worker["records"]
             peak = max(peak, worker["peak_rss_bytes"])
-            n_compiles += worker["compiles"]
-            compile_s += worker.get("compile_s", 0.0)
+            _merge_metrics(metrics, worker)
             violations += worker["violations"]
             violations += worker.get("fixture_violations", [])
             fixture_violations += worker.get("fixture_violations", [])
             timing_violations.update(worker.get("timing_violations", []))
-            for name, count in worker["module_compiles"].items():
-                module_compiles[name] = module_compiles.get(name, 0) + count
-            for name, seconds in worker.get("module_compile_s", {}).items():
-                module_compile_s[name] = module_compile_s.get(name, 0.0) + seconds
-            for name, count in worker.get("module_cache_loads", {}).items():
-                module_cache_loads[name] = module_cache_loads.get(name, 0) + count
-            for name, seconds in worker.get("module_backend_s", {}).items():
-                module_backend_s[name] = module_backend_s.get(name, 0.0) + seconds
-            for name, size in worker.get("module_lowered_bytes", {}).items():
-                module_lowered_bytes[name] = module_lowered_bytes.get(name, 0) + size
-            fingerprints.update(worker.get("fingerprints", []))
-            for name, found in worker.get("module_fingerprints", {}).items():
-                module_fingerprints.setdefault(name, set()).update(found)
-            backend_s += worker.get("backend_s", 0.0)
-            lowered += worker.get("lowered_bytes", 0)
-            loads += worker.get("cache_loads", 0)
         tiers = {tier: 0 for tier in ("unit", "medium", "slow")}
         for tier in {rec["nodeid"]: rec["tier"] for rec in records}.values():
             tiers[tier] = tiers.get(tier, 0) + 1
@@ -794,20 +805,9 @@ class BudgetGuard:
             "timing_mode": self.cfg.timing_mode or self.cfg.mode,
             "timing_violations": sorted(timing_violations),
             "peak_rss_bytes": peak,
-            "compiles": n_compiles,
             "violations": violations,
-            "module_compiles": module_compiles,
-            "compile_s": compile_s,
-            "module_compile_s": module_compile_s,
-            "module_cache_loads": module_cache_loads,
-            "module_backend_s": module_backend_s,
-            "module_lowered_bytes": module_lowered_bytes,
-            "backend_s": backend_s,
-            "lowered_bytes": lowered,
-            "fingerprints": fingerprints,
-            "unique_programs": len(fingerprints),
-            "module_fingerprints": module_fingerprints,
-            "cache_loads": loads,
+            **metrics,
+            "unique_programs": len(metrics["fingerprints"]),
             "wall_s": time.perf_counter() - self.start_time,
         }
 
@@ -834,27 +834,17 @@ class BudgetGuard:
         """
         self.judge_fixture_charges()
         if hasattr(self.config, "workerinput"):
+            metrics = self._local_metrics()
             self.config.workeroutput["testbudget"] = {
                 "records": self.records,
                 "fixture_violations": self.fixture_violations,
                 "timing_violations": sorted(self.timing_violations),
                 "peak_rss_bytes": peak_rss_bytes(),
-                "compiles": compiles.compile_count() - self._base_compiles,
                 "violations": self.violations,
-                "module_compiles": self.module_compiles,
-                "compile_s": compiles.compile_seconds() - self._base_compile_s,
-                "module_compile_s": self.module_compile_s,
-                "module_cache_loads": self.module_cache_loads,
-                "module_backend_s": self.module_backend_s,
-                "module_lowered_bytes": self.module_lowered_bytes,
-                "backend_s": compiles.backend_seconds() - self._base_backend_s,
-                "lowered_bytes": compiles.lowered_bytes() - self._base_size,
-                "cache_loads": compiles.cache_hit_count() - self._base_loads,
-                "fingerprints": sorted(
-                    set(compiles.fingerprint_log()[self._base_fp :])
-                ),
+                **metrics,
+                "fingerprints": sorted(metrics["fingerprints"]),
                 "module_fingerprints": {
-                    k: sorted(v) for k, v in self.module_fingerprints.items()
+                    k: sorted(v) for k, v in metrics["module_fingerprints"].items()
                 },
             }
             return
