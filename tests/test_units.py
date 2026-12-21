@@ -24,5 +24,8 @@ def test_unit_boundary():
         with pytest.raises(ValueError, match="Unit mismatch"):
             rate.require_equal(Unit(other))
     assert Unit("MJy/sr") != Unit("mJy/sr")
+    assert Unit("ph") == Unit("PHOTONS")
+    with pytest.raises(ValueError, match="Unit mismatch"):
+        Unit("pH").require_equal(Unit("ph"))
     with pytest.raises(ValueError, match="nonempty"):
         Unit.parse("electron/ ")

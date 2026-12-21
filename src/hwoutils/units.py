@@ -2,17 +2,14 @@
 
 from dataclasses import dataclass
 
-_ALIASES = {
+_SYMBOLS = {"e-": "electron", "ph": "photon", "pix": "pixel", "sec": "s"}
+_WORDS = {
     "electron": "electron",
     "electrons": "electron",
-    "e-": "electron",
     "photon": "photon",
     "photons": "photon",
-    "ph": "photon",
-    "pix": "pixel",
     "pixels": "pixel",
     "pixel": "pixel",
-    "sec": "s",
     "second": "s",
     "seconds": "s",
 }
@@ -39,7 +36,7 @@ class Unit:
         parts = [part.strip() for part in self.label.split("/")]
         if not all(parts):
             raise ValueError("Expected a nonempty unit between separators")
-        label = "/".join(_ALIASES.get(p.lower(), p) for p in parts)
+        label = "/".join(_SYMBOLS.get(p, _WORDS.get(p.lower(), p)) for p in parts)
         object.__setattr__(self, "label", label)
 
     @classmethod
