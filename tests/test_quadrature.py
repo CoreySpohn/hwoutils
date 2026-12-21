@@ -1,5 +1,8 @@
 """Independent quadrature checks for analytic error bounds and kernel integrals."""
 
+from math import comb
+
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -27,8 +30,44 @@ def test_gauss_legendre_bounds():
     # Max |z| on this ellipse is the semimajor axis.
     bound = gauss_legendre_bound(3, 4.0, (17 / 8) ** 6)
     assert error < bound < 0.25
+    # The midpoint rule on T_2 misses 4/3. Omitting the factor four
+    # from the even Chebyshev tail gives a bound below that error.
+    assert gauss_legendre_bound(1, 4.0, (16 + 1 / 16) / 2) >= 4 / 3
     with pytest.raises(ValueError, match="rho"):
         gauss_legendre_bound(3, 1.0, 1.0)
+
+
+def test_scaled_bounds(precision):
+    """Fails if an intermediate underflows before applying the panel scale."""
+    order, exponent = (70, 100) if precision == "float32" else (600, 1000)
+    maximum = jnp.asarray(2.0**exponent, dtype=precision)
+    bound = gauss_legendre_bound(order, 2.0, maximum)
+    # Leading term of 2**(exponent-2n) T_2n times the monic Legendre norm.
+    error = 2 ** (exponent + 2 * order) / (
+        (2 * order + 1) * comb(2 * order, order) ** 2
+    )
+    assert error <= bound <= 7 * error
+    width = jnp.asarray(1.0e20, dtype=jnp.float32)
+    disk = gauss_legendre_cauchy_bound(1, 1.0e20, -100.0, width=width)
+    expected = 1.0e20 * np.exp(-100) / 12
+    np.testing.assert_allclose(disk, expected, rtol=0, atol=float(ulps(128, disk)))
+
+
+def test_bound_limits():
+    """Fails if zero panel width leaves a linear term or bounds turn negative."""
+
+    def disk(w):
+        return gauss_legendre_cauchy_bound(1, 1.0, 0.0, width=w)
+
+    assert disk(0.0) == jax.grad(disk)(0.0) == 0
+    slope = jax.grad(lambda m: gauss_legendre_bound(1, 2.0, m))(0.0)
+    np.testing.assert_allclose(slope, 8 / 3, rtol=0, atol=float(ulps(4, slope)))
+    with pytest.raises(ValueError, match="maximum"):
+        gauss_legendre_bound(1, 2.0, -1.0)
+    with pytest.raises(ValueError, match="width"):
+        gauss_legendre_bound(1, 2.0, 1.0, width=-1.0)
+    with pytest.raises(ValueError, match="width"):
+        disk(-1.0)
 
 
 def test_window_integrals():
@@ -62,6 +101,31 @@ def test_window_integrals():
     np.testing.assert_allclose(result, expected, rtol=0, atol=float(ulps(16, 4.0)))
     slope = jax.grad(exponential_window_integral, argnums=2)(2.0, 1.0, 0.0)
     np.testing.assert_allclose(slope, -8 / 3, rtol=0, atol=float(ulps(4, 4.0)))
+
+    def pair(b, rate):
+        return exponential_window_pair((0.0, b), (1.0, 2.0), 1.0, rate)
+
+    # The endpoint derivative is the single integral at that endpoint.
+    endpoint_slope = jax.jit(jax.grad(pair))
+    for b, rate in ((1.0, 1.0), (2.0, 1.0), (2.0, 0.0)):
+        expected = 1 - np.exp(-1) if rate else 1.0
+        np.testing.assert_allclose(
+            endpoint_slope(b, rate), expected, rtol=0, atol=float(ulps(8, 1.0))
+        )
+
+
+def test_window_domain():
+    """Fails if invalid decay or reversed intervals become plausible integrals."""
+    for args in ((1.0, 0.0, 1.0), (-1.0, 1.0, 1.0), (1.0, 1.0, -1.0)):
+        with pytest.raises(ValueError, match="window"):
+            exponential_window_integral(*args)
+    assert exponential_window_integral(0.0, 1.0, 0.0) == 0
+    with pytest.raises(ValueError, match="window"):
+        exponential_window_pair((2.0, 1.0), (1.0, 3.0), 1.0)
+    with pytest.raises(eqx.EquinoxRuntimeError, match="window"):
+        eqx.filter_jit(exponential_window_pair)(
+            (0.0, 1.0), (1.0, jnp.array(0.0)), 1.0
+        ).block_until_ready()
 
 
 @pytest.mark.float64_only(

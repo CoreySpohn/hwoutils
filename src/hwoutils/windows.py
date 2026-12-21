@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from hwoutils.numerics import _checked
 from hwoutils.precision import promoted_dtype
 
 
@@ -25,10 +26,21 @@ def _moment(x, order):
     return jnp.where(small, polynomial, value)
 
 
+def _decay(tau, rate, dtype):
+    """Check the common kernel domain before evaluating either window."""
+    tau = jnp.asarray(tau, dtype=dtype)
+    rate = jnp.asarray(rate, dtype=dtype)
+    valid = jnp.isfinite(tau) & (tau > 0) & jnp.isfinite(rate) & (rate >= 0)
+    tau = _checked(
+        tau, jnp.all(valid), "Expected positive window tau and nonnegative rate"
+    )
+    return rate / tau
+
+
 def exponential_window_integral(
     duration: ArrayLike, tau: ArrayLike, rate: ArrayLike = 1.0
 ) -> jax.Array:
-    """Integrate exp(-rate |t-s| / tau) over one square window.
+    """Integrate ``exp(-rate * abs(t - s) / tau)`` over one square window.
 
     Args:
         duration: Nonnegative window length.
@@ -40,7 +52,12 @@ def exponential_window_integral(
     """
     dtype = promoted_dtype(duration, rate, tau)
     duration = jnp.asarray(duration, dtype=dtype)
-    return 2 * duration**2 * _moment(duration * rate / tau, 2)
+    duration = _checked(
+        duration,
+        jnp.all(jnp.isfinite(duration) & (duration >= 0)),
+        "Expected a finite nonnegative window duration",
+    )
+    return 2 * duration**2 * _moment(duration * _decay(tau, rate, dtype), 2)
 
 
 def exponential_window_pair(
@@ -49,7 +66,7 @@ def exponential_window_pair(
     tau: ArrayLike,
     rate: ArrayLike = 1.0,
 ) -> jax.Array:
-    """Integrate exp(-rate |t-s| / tau) over two possibly overlapping windows.
+    """Integrate ``exp(-rate * abs(t - s) / tau)`` over two windows that may overlap.
 
     Args:
         first: Ordered start and end coordinates of the first window.
@@ -63,22 +80,35 @@ def exponential_window_pair(
     dtype = promoted_dtype(first, second, tau, rate)
     a, b = (jnp.asarray(t, dtype=dtype) for t in first)
     c, d = (jnp.asarray(t, dtype=dtype) for t in second)
-    # Split into a common square and disjoint rectangles. Exponential
-    # separation factors each rectangle, even when its gap is very large.
-    start = jnp.maximum(a, c)
-    end = jnp.minimum(b, d)
-    overlap = jnp.maximum(end - start, 0)
-    left = jnp.minimum(start, end) - jnp.minimum(a, c)
-    right = jnp.maximum(b, d) - jnp.maximum(start, end)
-    decay = rate / jnp.asarray(tau, dtype=dtype)
+    valid = (
+        jnp.isfinite(a)
+        & jnp.isfinite(b)
+        & (a <= b)
+        & jnp.isfinite(c)
+        & jnp.isfinite(d)
+        & (c <= d)
+    )
+    a = _checked(a, jnp.all(valid), "Expected finite ordered window endpoints")
+    decay = _decay(tau, rate, dtype)
+
+    # Break ties consistently across all rectangles, including the gap.
+    # Averaging derivatives of min and max mixes two different partitions.
+    first_starts = a <= c
+    first_ends = b <= d
+    start = jnp.where(first_starts, c, a)
+    end = jnp.where(first_ends, b, d)
+    intersects = start <= end
+    overlap = jnp.where(intersects, end - start, 0)
+    left = jnp.where(intersects, start, end) - jnp.where(first_starts, a, c)
+    right = jnp.where(first_ends, d, b) - jnp.where(intersects, end, start)
+    gap = jnp.where(intersects, end - start, start - end)
     l_mass = left * _moment(left * decay, 1)
     r_mass = right * _moment(right * decay, 1)
     common = overlap * _moment(overlap * decay, 1)
     # In nested windows both end pieces belong to the same interval.
-    opposite = ((a <= c) & (b <= d)) | ((c <= a) & (d <= b))
-    cross = l_mass * r_mass * jnp.exp(-jnp.abs(start - end) * decay)
+    cross = l_mass * r_mass * jnp.exp(-gap * decay)
     return (
-        exponential_window_integral(overlap, tau, rate)
+        2 * overlap**2 * _moment(overlap * decay, 2)
         + common * (l_mass + r_mass)
-        + jnp.where(opposite, cross, 0)
+        + jnp.where(first_starts == first_ends, cross, 0)
     )

@@ -6,7 +6,14 @@ import jax
 import jax.numpy as jnp
 from jax.typing import ArrayLike
 
+from hwoutils.numerics import _checked
 from hwoutils.precision import promoted_dtype
+
+
+def _nonnegative(value, dtype, name):
+    """Check every panel, including values passed under jit."""
+    value = jnp.asarray(value, dtype=dtype)
+    return _checked(value, jnp.all(value >= 0), f"Expected nonnegative {name}")
 
 
 def gauss_legendre_bound(
@@ -31,8 +38,18 @@ def gauss_legendre_bound(
     """
     if order < 1 or not rho > 1:
         raise ValueError("Expected a positive order and rho > 1")
-    width = jnp.asarray(width, dtype=promoted_dtype(width, maximum))
-    return 4 * width * maximum * rho ** (-2 * order) / (1 - rho**-2)
+    dtype = promoted_dtype(width, maximum)
+    width = _nonnegative(width, dtype, "width")
+    maximum = _nonnegative(maximum, dtype, "maximum")
+    # Keep zero factors outside the log to preserve their linear slopes.
+    coefficient = log(4 / (1 - rho**-2)) - 2 * order * log(rho)
+    magnitude = (
+        coefficient
+        + jnp.log(jnp.where(maximum == 0, 1, maximum))
+        + jnp.log(jnp.where(width == 0, 1, width))
+    )
+    scale = jnp.where(width == 0, width, 1) * jnp.where(maximum == 0, maximum, 1)
+    return scale * jnp.exp(magnitude)
 
 
 def gauss_legendre_cauchy_bound(
@@ -58,7 +75,10 @@ def gauss_legendre_cauchy_bound(
         raise ValueError("Expected a positive order and radius")
     coefficient = 4 * lgamma(order + 1) - 2 * lgamma(2 * order + 1) - log(2 * order + 1)
     dtype = promoted_dtype(width, log_maximum)
-    width = jnp.asarray(width, dtype=dtype)
+    width = _nonnegative(width, dtype, "width")
     log_maximum = jnp.asarray(log_maximum, dtype=dtype)
-    ratio = jnp.where(width == 0, 1, width) / radius
-    return width * jnp.exp(coefficient + log_maximum + 2 * order * jnp.log(ratio))
+    log_width = jnp.log(jnp.where(width == 0, 1, width))
+    magnitude = (
+        coefficient + log_maximum + log_width + 2 * order * (log_width - log(radius))
+    )
+    return jnp.where(width == 0, 0, jnp.exp(jnp.where(width == 0, 0, magnitude)))
