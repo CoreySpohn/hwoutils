@@ -17,6 +17,7 @@ _EXPORTS = {
     "Quadratic": "quadratic",
     "PrecisionError": "precision",
     "ResolvedBlock": "blocks",
+    "Unit": "units",
     "angles": "angles",
     "apply_writes": "model_paths",
     "as_array_leaf": "leaves",
