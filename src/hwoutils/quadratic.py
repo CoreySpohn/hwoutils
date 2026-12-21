@@ -25,7 +25,7 @@ class Layout(eqx.Module):
 
 
 def rank_mask(values, size, rtol=None):
-    """Select resolved singular values, relative to the largest magnitude.
+    """Select resolved singular values, in unit-column coordinates.
 
     Args:
         values: Singular values.
@@ -36,7 +36,9 @@ def rank_mask(values, size, rtol=None):
         Boolean mask in input order.
     """
     cutoff = size * eps(values) if rtol is None else rtol
-    return jnp.abs(values) > cutoff * jnp.max(jnp.abs(values), initial=0)
+    return jnp.abs(values) > cutoff * jnp.maximum(
+        1, jnp.max(jnp.abs(values), initial=0)
+    )
 
 
 def _norm(x):
@@ -68,6 +70,8 @@ class Quadratic(eqx.Module):
     g: jax.Array
     _information: jax.Array | None
     _offset: jax.Array
+    _norms: jax.Array | None = None
+    _rows: int = eqx.field(static=True, default=0)
 
     def __check_init__(self):
         """Check the representation and dimensions."""
@@ -81,6 +85,8 @@ class Quadratic(eqx.Module):
             self._offset,
         )
         n = len(self.layout.names)
+        if self.R is not None and self._norms is None:
+            raise ValueError("Missing column norms")
         if self.g.shape != (n,) or self._offset.shape != ():
             raise ValueError("Expected one score per parameter and a scalar offset")
         if self.R is None:
@@ -142,12 +148,21 @@ class Quadratic(eqx.Module):
             a, y = jnp.vstack((a, p)), jnp.concatenate((y, t))
         elif prior_rhs is not None:
             raise ValueError("prior_rhs needs prior_root")
-        if a.shape[0] < n:
-            pad = n - a.shape[0]
-            a, y = jnp.pad(a, ((0, pad), (0, 0))), jnp.pad(y, (0, pad))
-        q, r = jnp.linalg.qr(a, mode="reduced")
-        z = q.T @ y
-        rho = _norm(y - q @ z)
+        rows = a.shape[0]
+        norms = jax.lax.stop_gradient(jnp.linalg.norm(a, axis=0))
+        if rows < n:
+            # A square orthogonal change of row basis preserves the cost
+            # for every input. Freeze that rotation for differentiation:
+            # QR of a zero-padded wide design has a singular derivative.
+            q, _ = jnp.linalg.qr(jax.lax.stop_gradient(a[:, :rows]))
+            r = jnp.pad(q.T @ a, ((0, n - rows), (0, 0)))
+            r = r + jax.lax.stop_gradient(jnp.triu(r) - r)
+            z = jnp.pad(q.T @ y, (0, n - rows))
+            rho = jnp.zeros((), a.dtype)
+        else:
+            q, r = jnp.linalg.qr(a, mode="reduced")
+            z = q.T @ y
+            rho = _norm(y - q @ z)
         score = r.T @ z if g is None else jnp.asarray(g)
         return cls(
             layout or Layout(tuple(map(str, range(n)))),
@@ -157,6 +172,8 @@ class Quadratic(eqx.Module):
             score,
             None,
             jnp.zeros_like(rho),
+            norms,
+            rows,
         )
 
     @classmethod
@@ -208,14 +225,14 @@ class Quadratic(eqx.Module):
         """
         if self.R is None:
             raise ValueError("Rank requires a root")
-        s = jnp.linalg.svd(self.R, compute_uv=False)
-        return rank_mask(s, self.R.shape[0], rtol).sum()
+        a = self.R / jnp.where(self._norms > 0, self._norms, 1)
+        s = jnp.linalg.svd(a, compute_uv=False)
+        return rank_mask(s, max(self._rows, self.g.size), rtol).sum()
 
     def principal_cosines(self, left, right):
         """Cosines between two column groups, zero padded for null directions.
 
         Use a data-only quadratic for data-only angles.
-
 
         Args:
             left: First group of column indices.
@@ -228,9 +245,11 @@ class Quadratic(eqx.Module):
             raise ValueError("Angles require a root")
         bases = []
         for indices in (left, right):
-            a = self.R[:, jnp.asarray(indices, dtype=jnp.int32)]
+            ix = jnp.asarray(indices, dtype=jnp.int32)
+            norms = self._norms[ix]
+            a = self.R[:, ix] / jnp.where(norms > 0, norms, 1)
             u, s, _ = jnp.linalg.svd(a, full_matrices=False)
-            bases.append(u * rank_mask(s, max(a.shape)))
+            bases.append(u * rank_mask(s, max(self._rows, self.g.size)))
         return jnp.linalg.svd(bases[0].T @ bases[1], compute_uv=False)
 
     def solve(self, rhs):
@@ -305,7 +324,15 @@ class Quadratic(eqx.Module):
         )
         rho = _norm(jnp.stack((self.rho, other.rho, block.rho)))
         return Quadratic(
-            self.layout, block.R, block.z, rho, g, None, self._offset + other._offset
+            self.layout,
+            block.R,
+            block.z,
+            rho,
+            g,
+            None,
+            self._offset + other._offset,
+            jnp.hypot(self._norms, other._norms),
+            self._rows + other._rows,
         )
 
     def condition(self, keep):
@@ -334,6 +361,8 @@ class Quadratic(eqx.Module):
             block.g,
             None,
             self._offset,
+            self._norms[ix],
+            self._rows,
         )
 
     def marginalize(self, keep, *, rtol=None):
@@ -342,7 +371,6 @@ class Quadratic(eqx.Module):
         Indices are static. The information path assumes an invertible nuisance
         block unless a pseudoinverse cutoff is supplied. For a deficient root
         the score must lie in the supported nuisance subspace.
-
 
         Args:
             keep: Static sequence of retained parameter indices.
@@ -378,13 +406,21 @@ class Quadratic(eqx.Module):
 
         a, b = self.R[:, j], self.R[:, i]
         n = len(omit)
+        scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
+        a = a / scale
+        score = self.g[j] / scale
+        size = max(self._rows, self.g.size)
         s = jnp.linalg.svd(a, compute_uv=False)
-        mask = rank_mask(s, max(a.shape), rtol)
+        mask = rank_mask(s, size, rtol)
+        regular = jnp.all(mask)
+        identity = jnp.eye(self.g.size, dtype=a.dtype)
 
         def full():
-            q, r = jnp.linalg.qr(jnp.column_stack((a, b)))
+            # vmap evaluates both branches, including their derivatives.
+            matrix = jnp.where(regular, jnp.column_stack((a, b)), identity)
+            q, r = jnp.linalg.qr(matrix)
             z = q.T @ self.z
-            t = solve_triangular(r[:n, :n].T, self.g[j], lower=True)
+            t = solve_triangular(r[:n, :n].T, score, lower=True)
             return (
                 r[n:, n:],
                 z[n:],
@@ -395,11 +431,17 @@ class Quadratic(eqx.Module):
             )
 
         def deficient():
-            u, s, v = jnp.linalg.svd(a, full_matrices=False)
-            u = u * mask
-            t = u @ ((v @ self.g[j]) / jnp.where(mask, s, 1))
-            y = u.T @ self.z
-            block = Quadratic.from_whitened(b - u @ (u.T @ b), self.z - u @ y)
+            # pinv has a fixed-rank derivative even at repeated singular values.
+            cutoff = size * eps(a) if rtol is None else rtol
+            peak = jax.lax.stop_gradient(jnp.max(s))
+            relative = cutoff / jnp.where(peak > 0, jnp.minimum(peak, 1), 1)
+            inverse = jnp.linalg.pinv(a, rtol=relative)
+            t = inverse.T @ score
+            y = a @ (inverse @ self.z)
+            projected = b - a @ (inverse @ b)
+            block = Quadratic.from_whitened(
+                jnp.where(regular, identity[:, n:], projected), self.z - y
+            )
             return (
                 block.R,
                 block.z,
@@ -411,7 +453,15 @@ class Quadratic(eqx.Module):
 
         r, z, g, decrease, removed, rho = jax.lax.cond(jnp.all(mask), full, deficient)
         return Quadratic(
-            layout, r, z, rho, g, None, self._offset + (removed - decrease) / 2
+            layout,
+            r,
+            z,
+            rho,
+            g,
+            None,
+            self._offset + (removed - decrease) / 2,
+            self._norms[i],
+            self._rows,
         )
 
     def equilibrate(self):
@@ -437,6 +487,8 @@ class Quadratic(eqx.Module):
             self.g / scale,
             None,
             self._offset,
+            self._norms / scale,
+            self._rows,
         ), scale
 
     def resolution(self, data):

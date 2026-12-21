@@ -80,3 +80,31 @@ def test_transformed_gain():
     np.testing.assert_allclose(
         derivative, 2 * x / (1 + x * x), rtol=0, atol=float(ulps(32, 1.0))
     )
+
+
+def test_nuisance_reference_scale():
+    """A unit change or a second elimination must not change the projection."""
+    a = jnp.array([[1.0, 0.0, 0.0], [0.0, 1.0e-20, 1.0], [0.0, 0.0, 1.0]])
+    q = Quadratic.from_whitened(a)
+    assert q.marginalize((2,)).H[0, 0] == 1.0
+    a = jnp.array([[1.0, 1.0, 2.0], [2.0, 2.0, 1.0], [3.0, 3.0, 0.0]])
+    q = Quadratic.from_whitened(a)
+    once = q.marginalize((2,))
+    twice = q.marginalize((1, 2)).marginalize((1,))
+    np.testing.assert_allclose(twice.H, once.H, rtol=0, atol=float(ulps(64, 5.0)))
+
+
+def test_batched_gradient():
+    """Unused rank branches and a wide independent block must have finite VJPs."""
+    prior = Quadratic.from_whitened(jnp.eye(2))
+
+    def loss(x):
+        data = Quadratic.from_whitened(jnp.stack((x, jnp.ones_like(x)))[None])
+        base = Quadratic.from_whitened(jnp.diag(jnp.array([1.0, 1.0, x])))
+        return data.add(prior).logdet() + base.marginalize((2,)).logdet()
+
+    x = jnp.array([1.0, 2.0])
+    grad = jax.grad(lambda xs: jax.vmap(loss)(xs).sum())(x)
+    np.testing.assert_allclose(
+        grad, 2 * x / (2 + x * x) + 2 / x, rtol=0, atol=float(ulps(64, 3.0))
+    )
