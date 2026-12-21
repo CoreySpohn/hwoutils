@@ -9,9 +9,8 @@ import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
 from hwoutils.constants import two_pi
-from hwoutils.leaves import is_traced
-from hwoutils.numerics import eps
-from hwoutils.precision import require_float64
+from hwoutils.numerics import _checked, eps
+from hwoutils.precision import promoted_dtype, require_float64
 
 
 class Layout(eqx.Module):
@@ -29,6 +28,18 @@ class Layout(eqx.Module):
             raise ValueError("Parameter names must be unique")
 
 
+def _cutoff(rtol):
+    """Validate a user-specified relative rank threshold."""
+    value = jnp.asarray(rtol)
+    if value.ndim or jnp.iscomplexobj(value):
+        raise ValueError("Expected a real scalar rank cutoff")
+    return _checked(
+        value,
+        jnp.isfinite(value) & (value >= 0),
+        "Expected a finite nonnegative rank cutoff",
+    )
+
+
 def rank_mask(values, size, rtol=None):
     """Select resolved singular values, in unit-column coordinates.
 
@@ -40,7 +51,7 @@ def rank_mask(values, size, rtol=None):
     Returns:
         Boolean mask in input order.
     """
-    cutoff = size * eps(values) if rtol is None else rtol
+    cutoff = size * eps(values) if rtol is None else _cutoff(rtol)
     return jnp.abs(values) > cutoff * jnp.maximum(
         1, jnp.max(jnp.abs(values), initial=0)
     )
@@ -52,13 +63,53 @@ def _norm(x):
     return jnp.where(square == 0, 0, jnp.sqrt(jnp.where(square == 0, 1, square)))
 
 
-def _checked(value, valid, message):
-    """Keep the check attached to the result under transformations."""
-    if is_traced(valid):
-        return eqx.error_if(value, ~valid, message)
-    if not valid:
-        raise ValueError(message)
-    return value
+def _supported(vt, mask, rhs, size):
+    """Check each right side against the unresolved right singular vectors."""
+    null = jnp.where(mask[:, None], 0, vt @ rhs)
+    slack = size * eps(vt) * jnp.linalg.norm(rhs, axis=0)
+    return jnp.all(jnp.linalg.norm(null, axis=0) <= slack)
+
+
+def _inverse(a, s, size, rtol):
+    """Use the same absolute floor as rank_mask in the fixed-rank inverse."""
+    cutoff = size * eps(a) if rtol is None else _cutoff(rtol)
+    peak = jax.lax.stop_gradient(jnp.max(jnp.abs(s), initial=0))
+    relative = cutoff / jnp.where(peak > 0, jnp.minimum(peak, 1), 1)
+    return jnp.linalg.pinv(a, rtol=relative)
+
+
+@jax.custom_jvp
+def _square_qr(matrix):
+    """Rotate square rows without requiring every retained pivot to be live."""
+    q, r = jnp.linalg.qr(matrix)
+    return q, r
+
+
+@_square_qr.defjvp
+def _square_qr_jvp(primals, tangents):
+    """Differentiate the orthogonal basis only along resolved pivots."""
+    (matrix,), (tangent,) = primals, tangents
+    q, r = _square_qr(matrix)
+    # Q.T dA = Omega R + dR. Solve from the leftmost pivot forward.
+    # A zero pivot leaves the basis arbitrary. Keep that rotation fixed
+    # and let dR carry the remaining tangent, preserving d(QR) = dA.
+    diagonal = jnp.diag(r)
+    resolved = jnp.abs(diagonal) > matrix.shape[0] * eps(r) * jnp.linalg.norm(r, axis=0)
+    safe = jnp.where(resolved, r, jnp.eye(r.shape[0], dtype=r.dtype))
+    rotated = q.T @ tangent
+    velocity = solve_triangular(safe.T, jnp.where(resolved, rotated, 0).T, lower=True)
+    lower = jnp.tril(velocity.T, -1)
+    omega = lower - lower.T
+    return (q, r), (q @ omega, rotated - omega @ r)
+
+
+def _stack_penalties(left, right):
+    """Keep penalty rows in a basis separate from the data for projection."""
+    if left is None:
+        return right
+    if right is None:
+        return left
+    return jnp.linalg.qr(jnp.vstack((left, right)), mode="r")
 
 
 class Quadratic(eqx.Module):
@@ -88,6 +139,7 @@ class Quadratic(eqx.Module):
     _rows: jax.Array | None = None
     _data: "Quadratic | None" = None
     _mixed: bool = eqx.field(static=True, default=False)
+    _penalty: jax.Array | None = None
 
     def __check_init__(self):
         """Check the representation and dimensions."""
@@ -101,7 +153,7 @@ class Quadratic(eqx.Module):
             self._offset,
         )
         n = len(self.layout.names)
-        if self.R is not None and self._norms is None:
+        if self._norms is None:
             raise ValueError("Missing column norms")
         if self.g.shape != (n,) or self._offset.shape != ():
             raise ValueError("Expected one score per parameter and a scalar offset")
@@ -149,14 +201,16 @@ class Quadratic(eqx.Module):
         Returns:
             Compressed square-root model.
         """
-        a = jnp.asarray(columns)
+        a = jnp.asarray(columns, dtype=promoted_dtype(columns))
         m, n = a.shape
         y = jnp.zeros(m, a.dtype) if residual is None else jnp.asarray(residual)
         if y.shape != (m,):
             raise ValueError("Expected one residual per row")
         data = None
+        penalty = None
         if prior_root is not None:
-            p = jnp.asarray(prior_root)
+            p = jnp.asarray(prior_root, dtype=promoted_dtype(prior_root))
+            penalty = jnp.linalg.qr(p, mode="r") if p.shape[0] > n else p
             t = (
                 jnp.zeros(p.shape[0], a.dtype)
                 if prior_rhs is None
@@ -186,7 +240,7 @@ class Quadratic(eqx.Module):
             z = jnp.pad(q.T @ y, (0, n - rows))
             rho = jnp.zeros((), a.dtype)
         else:
-            q, r = jnp.linalg.qr(a, mode="reduced")
+            q, r = _square_qr(a) if rows == n else jnp.linalg.qr(a, mode="reduced")
             z = q.T @ y
             rho = _norm(y - q @ z)
         score = r.T @ z if g is None else jnp.asarray(g)
@@ -201,6 +255,7 @@ class Quadratic(eqx.Module):
             norms,
             jnp.asarray(rows, dtype=jnp.int32),
             data,
+            _penalty=penalty,
         )
 
     @classmethod
@@ -216,7 +271,7 @@ class Quadratic(eqx.Module):
         Returns:
             Information-only model.
         """
-        h = jnp.asarray(H)
+        h = jnp.asarray(H, dtype=promoted_dtype(H))
         n = h.shape[0]
         score = jnp.zeros(n, h.dtype) if g is None else jnp.asarray(g)
         return cls(
@@ -227,6 +282,8 @@ class Quadratic(eqx.Module):
             score,
             h,
             jnp.asarray(c0, h.dtype),
+            jax.lax.stop_gradient(jnp.sqrt(jnp.abs(jnp.diag(h)))),
+            jnp.asarray(n, dtype=jnp.int32),
         )
 
     @property
@@ -252,7 +309,9 @@ class Quadratic(eqx.Module):
         total = self._sum(prior)
         if self._mixed:
             return replace(total, _mixed=True)
-        return replace(total, _data=self.data)
+        return replace(
+            total, _data=self.data, _penalty=_stack_penalties(self._penalty, prior.R)
+        )
 
     @property
     def H(self):
@@ -328,6 +387,7 @@ class Quadratic(eqx.Module):
         """
         if rtol is None:
             return self.solve(jnp.eye(self.g.size, dtype=self.g.dtype))
+        rtol = _cutoff(rtol)
         if self.R is None:
             return jnp.linalg.pinv(self.H, rtol=rtol, hermitian=True)
         inverse = jnp.linalg.pinv(self.R, rtol=rtol)
@@ -367,24 +427,29 @@ class Quadratic(eqx.Module):
         if self._mixed or other._mixed:
             return replace(total, _mixed=True)
         if self._data is not None or other._data is not None:
-            return replace(total, _data=self.data._sum(other.data))
+            return replace(
+                total,
+                _data=self.data._sum(other.data),
+                _penalty=_stack_penalties(self._penalty, other._penalty),
+            )
         return total
 
     def _sum(self, other):
         """Add costs without assigning prior roles."""
         if self.layout.names != other.layout.names:
             raise ValueError("Parameter layouts differ")
-        g = self.g + other.g
         if self.R is None or other.R is None:
-            return Quadratic.from_information(
+            g = self.g + other.g
+            block = Quadratic.from_information(
                 self.H + other.H, g, layout=self.layout, c0=self.c0 + other.c0
             )
+            return replace(block, _norms=jnp.hypot(self._norms, other._norms))
         block = Quadratic.from_whitened(
             jnp.vstack((self.R, other.R)),
             jnp.concatenate((self.z, other.z)),
             layout=self.layout,
-            g=g,
         )
+        g = block.g + (self._extra_score + other._extra_score)
         rho = _norm(jnp.stack((self.rho, other.rho, block.rho)))
         return Quadratic(
             self.layout,
@@ -397,6 +462,11 @@ class Quadratic(eqx.Module):
             jnp.hypot(self._norms, other._norms),
             self._rows + other._rows,
         )
+
+    @property
+    def _extra_score(self):
+        """Linear term independent of the row target."""
+        return self.g - self.R.T @ self.z
 
     def recenter(self, delta) -> "Quadratic":
         """Express the same cost about a new origin.
@@ -424,8 +494,8 @@ class Quadratic(eqx.Module):
         return replace(
             self,
             z=self.z - shift,
-            g=self.g - self.R.T @ shift,
-            _offset=self._offset + delta @ (self.R.T @ self.z - self.g),
+            g=self.R.T @ (self.z - shift) + self._extra_score,
+            _offset=self._offset - delta @ self._extra_score,
             _data=data,
         )
 
@@ -454,32 +524,33 @@ class Quadratic(eqx.Module):
         indices = [layout.names.index(name) for name in self.layout.names]
         ix = jnp.asarray(indices, dtype=jnp.int32)
         selection = jnp.eye(len(layout.names), dtype=self.g.dtype)[ix]
-        embedded = self._linear(selection, layout)
-        if self.R is None:
-            return embedded
-        # A column lost during profiling must stay lost after padding.
-        return replace(embedded, _norms=self._norms @ selection)
+        return self._linear(selection, layout)
 
     def _linear(self, transform, layout):
         """Apply a linear substitution to both data and prior."""
         if transform.shape != (self.g.size, len(layout.names)):
             raise ValueError("Transform dimensions disagree with layouts")
         data = None if self._data is None else self._data._linear(transform, layout)
-        g = transform.T @ self.g
+        # Measure cancellation against the contributions before summation.
+        norms = jax.lax.stop_gradient(self._norms @ jnp.abs(transform))
         if self.R is None:
             return replace(
                 self,
                 layout=layout,
                 _information=transform.T @ self.H @ transform,
-                g=g,
+                _norms=norms,
+                g=transform.T @ self.g,
                 _data=data,
             )
         block = Quadratic.from_whitened(
-            self.R @ transform, self.z, layout=layout, g=g, c0_offset=self._offset
+            self.R @ transform, self.z, layout=layout, c0_offset=self._offset
         )
         return replace(
             block,
+            g=block.g + transform.T @ self._extra_score,
             rho=_norm(jnp.stack((self.rho, block.rho))),
+            _norms=norms,
+            _penalty=None if self._penalty is None else self._penalty @ transform,
             _rows=self._rows,
             _data=data,
             _mixed=self._mixed,
@@ -510,24 +581,24 @@ class Quadratic(eqx.Module):
                 self,
                 layout=layout,
                 _information=self.H[ix][:, ix],
+                _norms=self._norms[ix],
                 g=self.g[ix],
                 _data=data,
             )
-        block = Quadratic.from_whitened(
-            self.R[:, ix], self.z, layout=layout, g=self.g[ix]
-        )
+        block = Quadratic.from_whitened(self.R[:, ix], self.z, layout=layout)
         return Quadratic(
             layout,
             block.R,
             block.z,
             _norm(jnp.stack((self.rho, block.rho))),
-            block.g,
+            block.g + self._extra_score[ix],
             None,
             self._offset,
             self._norms[ix],
             self._rows,
             data,
             self._mixed,
+            None if self._penalty is None else self._penalty[:, ix],
         )
 
     def marginalize(self, keep, *, rtol=None):
@@ -551,9 +622,9 @@ class Quadratic(eqx.Module):
     def profile(self, keep, *, rtol=None):
         """Profile omitted coordinates, dropping the integration normalization.
 
-        Indices are static. The information path assumes an invertible nuisance
-        block unless a pseudoinverse cutoff is supplied. For a deficient root
-        the score must lie in the supported nuisance subspace.
+        Indices are static. A singular nuisance block must support the score
+        and every coupling to the retained coordinates. Negative nuisance
+        curvature or an unsupported force makes the profile unbounded.
 
         Args:
             keep: Static sequence of retained parameter indices.
@@ -580,6 +651,8 @@ class Quadratic(eqx.Module):
         """Eliminate once, using the same pivots for the cost and volume."""
         keep, omit = self._partition(keep)
         if not omit:
+            if rtol is not None:
+                self = _checked(self, _cutoff(rtol) >= 0, "Invalid rank cutoff")
             return self.condition(keep)
         mixed = self._mixed or self._data is not None
         n = len(omit)
@@ -587,62 +660,79 @@ class Quadratic(eqx.Module):
         layout = Layout(tuple(self.layout.names[k] for k in keep))
         i = jnp.asarray(keep, dtype=jnp.int32)
         j = jnp.asarray(omit)
+        scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
+        size = jnp.maximum(self._rows, self.g.size)
         if self.R is None:
-            a, b = self.H[j][:, j], self.H[j][:, i]
+            a = self.H[j][:, j] / jnp.outer(scale, scale)
+            b = self.H[j][:, i] / scale[:, None]
+            score = self.g[j] / scale
+            rhs = jnp.column_stack((b, score))
+            eig, basis = jnp.linalg.eigh(jax.lax.stop_gradient(a))
+            mask = rank_mask(eig, size, rtol)
+            regular = jnp.all(mask & (eig > 0))
             constant = self.c0
             if integrate:
-                nuisance = self.condition(omit)._proper(rtol)
-                a = nuisance.H
-                constant = constant + nuisance.logdet() / 2 - normalizer
-            rhs = jnp.column_stack((b, self.g[j]))
-            x = (
-                jnp.linalg.solve(a, rhs)
-                if integrate or rtol is None
-                else jnp.linalg.pinv(a, rtol=rtol, hermitian=True) @ rhs
-            )
+                a = _checked(a, regular, "Gaussian integral requires proper directions")
+                x = jnp.linalg.solve(a, rhs)
+                constant = (
+                    constant
+                    + jnp.linalg.slogdet(a)[1] / 2
+                    + jnp.log(scale).sum()
+                    - normalizer
+                )
+            else:
+                negative = (eig < 0) & rank_mask(eig, size)
+                bounded = ~jnp.any(negative) & _supported(basis.T, mask, rhs, size)
+                a = _checked(a, bounded, "Profile is unbounded in omitted directions")
+                x = _inverse(a, eig, size, rtol) @ rhs
             h = self.H[i][:, i] - b.T @ x[:, :-1]
             result = Quadratic.from_information(
                 (h + h.T) / 2,
                 self.g[i] - b.T @ x[:, -1],
                 layout=layout,
-                c0=constant - self.g[j] @ x[:, -1] / 2,
+                c0=constant - score @ x[:, -1] / 2,
             )
-            return replace(result, _mixed=mixed)
+            return replace(
+                result, _norms=self._norms[i], _rows=self._rows, _mixed=mixed
+            )
 
-        a, b = self.R[:, j], self.R[:, i]
-        scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
-        a = a / scale
-        score = self.g[j] / scale
-        size = jnp.maximum(self._rows, self.g.size)
-        s = jnp.linalg.svd(a, compute_uv=False)
+        a, b = self.R[:, j] / scale, self.R[:, i]
+        # Eliminate the row target algebraically. Only an independent
+        # linear term requires a correction to the minimum.
+        extra = self._extra_score
+        score = extra[j] / scale
+        _, s, vt = jnp.linalg.svd(jax.lax.stop_gradient(a), full_matrices=False)
         mask = rank_mask(s, size, rtol)
         regular = jnp.all(mask)
+        if not integrate:
+            score = _checked(
+                score,
+                _supported(vt, mask, score[:, None], size),
+                "Profile is unbounded in omitted directions",
+            )
         identity = jnp.eye(self.g.size, dtype=a.dtype)
 
         def full():
             # vmap evaluates both branches, including their derivatives.
             matrix = jnp.where(regular, jnp.column_stack((a, b)), identity)
-            q, r = jnp.linalg.qr(matrix)
+            q, r = _square_qr(matrix)
             z = q.T @ self.z
             t = solve_triangular(r[:n, :n].T, score, lower=True)
-            offset = self._offset + (z[:n] @ z[:n] - t @ t) / 2
+            offset = self._offset - t @ (z[:n] + t / 2)
             if integrate:
                 logdet = jnp.log(jnp.abs(jnp.diag(r[:n, :n]))).sum()
                 offset = offset + logdet + jnp.log(scale).sum() - normalizer
             return (
                 r[n:, n:],
                 z[n:],
-                self.g[i] - r[:n, n:].T @ t,
+                r[n:, n:].T @ z[n:] + (extra[i] - r[:n, n:].T @ t),
                 offset,
                 self.rho,
             )
 
         def deficient():
             # pinv has a fixed-rank derivative even at repeated singular values.
-            cutoff = size * eps(a) if rtol is None else rtol
-            peak = jax.lax.stop_gradient(jnp.max(s))
-            relative = cutoff / jnp.where(peak > 0, jnp.minimum(peak, 1), 1)
-            inverse = jnp.linalg.pinv(a, rtol=relative)
+            inverse = _inverse(a, s, size, rtol)
             t = inverse.T @ score
             y = a @ (inverse @ self.z)
             projected = b - a @ (inverse @ b)
@@ -652,8 +742,8 @@ class Quadratic(eqx.Module):
             return (
                 block.R,
                 block.z,
-                self.g[i] - b.T @ t,
-                self._offset + (y @ y - t @ t) / 2,
+                block.g + (extra[i] - b.T @ t),
+                self._offset - t @ (self.z + t / 2),
                 _norm(jnp.stack((self.rho, block.rho))),
             )
 
@@ -681,10 +771,11 @@ class Quadratic(eqx.Module):
     def _proper(self, rtol=None):
         """Require positive curvature in every direction, independent of units."""
         if self.R is None:
-            scale = jnp.sqrt(jnp.abs(jnp.diag(self.H)))
-            scale = jnp.where(scale > 0, scale, 1)
+            scale = jnp.where(self._norms > 0, self._norms, 1)
             eig = jnp.linalg.eigvalsh(self.H / jnp.outer(scale, scale))
-            valid = jnp.all((eig > 0) & rank_mask(eig, self.g.size, rtol))
+            valid = jnp.all(
+                (eig > 0) & rank_mask(eig, jnp.maximum(self._rows, self.g.size), rtol)
+            )
         else:
             valid = self.rank(rtol) == self.g.size
         return _checked(
@@ -732,7 +823,18 @@ class Quadratic(eqx.Module):
         if matrix.shape != (m, self.g.size) or m > self.g.size:
             raise ValueError("Expected one independent row per output")
         source = self._proper()
-        mean, decrease = source.step()
+        if source.R is None:
+            mean, decrease = source.step()
+            minimum = source.c0 - decrease
+        else:
+            extra = source._extra_score
+            correction = solve_triangular(source.R.T, extra, lower=True)
+            mean = solve_triangular(source.R, source.z + correction)
+            minimum = (
+                source._offset
+                + source.rho**2 / 2
+                - correction @ (source.z + correction / 2)
+            )
         center = matrix @ mean
         if offset is not None:
             offset = jnp.asarray(offset)
@@ -754,9 +856,7 @@ class Quadratic(eqx.Module):
         design = solve_triangular(upper.T, jnp.eye(m, dtype=self.g.dtype), lower=True)
         # Match the integral of the two densities, including input constants.
         volume = (source.logdet() - (self.g.size - m) * jnp.log(two_pi)) / 2
-        minimum = (
-            source.c0 - decrease + volume + jnp.log(jnp.abs(jnp.diag(upper))).sum()
-        )
+        minimum = minimum + volume + jnp.log(jnp.abs(jnp.diag(upper))).sum()
         target = design @ center
         if self.R is None:
             result = Quadratic.from_information(
@@ -786,15 +886,22 @@ class Quadratic(eqx.Module):
         weights = jnp.asarray(weights)
         if weights.shape != self.g.shape:
             raise ValueError("Expected one weight per parameter")
+        if jnp.iscomplexobj(weights):
+            raise ValueError("Expected real weights")
+        weights = _checked(
+            weights, jnp.all(jnp.isfinite(weights)), "Expected finite weights"
+        )
         scale = jnp.where(self._norms > 0, self._norms, 1)
-        _, s, vt = jnp.linalg.svd(self.R / scale, full_matrices=False)
+        a = self.R / scale
+        _, s, vt = jnp.linalg.svd(jax.lax.stop_gradient(a), full_matrices=False)
         size = jnp.maximum(self._rows, self.g.size)
         mask = rank_mask(s, size, rtol)
         scaled = weights / scale
-        components = vt @ scaled
-        null = _norm(jnp.where(mask, 0, components))
-        supported = null <= size * eps(s) * _norm(scaled)
-        solution = jnp.where(mask, components / jnp.where(mask, s, 1), 0)
+        structural = jnp.all(self.R == 0, axis=0)
+        supported = jnp.all(~structural | (weights == 0)) & _supported(
+            vt, mask, scaled[:, None], size
+        )
+        solution = _inverse(a, s, size, rtol).T @ scaled
         return jnp.where(supported, solution @ solution, jnp.inf)
 
     def absorbed_fraction(self, signals, nuisance) -> dict[str, jax.Array]:
@@ -824,11 +931,15 @@ class Quadratic(eqx.Module):
         power = jnp.sum(p**2, axis=0)
         power = _checked(power, jnp.all(power > 0), "Signal has zero data power")
         scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
-        cross = (data.R[:, j] / scale).T @ p
-        a = self.R[:, j] / scale
-        # A rectangular root uses the supported solution of A.T @ v = cross.
-        cutoff = jnp.maximum(self._rows, self.g.size) * eps(a)
-        projection = jnp.linalg.pinv(a, rtol=cutoff).T @ cross
+        a = data.R[:, j]
+        if self._penalty is not None:
+            a = jnp.vstack((a, self._penalty[:, j]))
+            p = jnp.pad(p, ((0, self._penalty.shape[0]), (0, 0)))
+        # Project in one row basis. Forming cross products before solving
+        # amplifies roundoff for nearly collinear nuisance columns.
+        u, s, _ = jnp.linalg.svd(a / scale, full_matrices=False)
+        mask = rank_mask(s, jnp.maximum(self._rows, self.g.size))
+        projection = jnp.where(mask[:, None], u.T @ p, 0)
         fractions = jnp.sum(projection**2, axis=0) / power
         return dict(zip(signals, fractions, strict=True))
 
@@ -849,6 +960,7 @@ class Quadratic(eqx.Module):
             return replace(
                 self,
                 _information=self.H / jnp.outer(scale, scale),
+                _norms=self._norms / scale,
                 g=self.g / scale,
                 _data=data,
             ), scale
@@ -857,13 +969,14 @@ class Quadratic(eqx.Module):
             self.R / scale,
             self.z,
             self.rho,
-            self.g / scale,
+            (self.R / scale).T @ self.z + self._extra_score / scale,
             None,
             self._offset,
             self._norms / scale,
             self._rows,
             data,
             self._mixed,
+            None if self._penalty is None else self._penalty / scale,
         ), scale
 
     def resolution(self, data):

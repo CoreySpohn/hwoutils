@@ -22,6 +22,8 @@ For a layout containing a signal named `flux` and a background named
 `sky`, `joint.absorbed_fraction(("flux",), ("sky",))["flux"]` gives the
 fraction of signal information the background fit absorbs. The denominator
 uses the data column alone. The background fit includes its prior.
+The projection uses the same resolved nuisance directions as elimination.
+Signal entries in penalty rows are zero.
 
 ## Choosing a reduction
 
@@ -33,6 +35,11 @@ different costs.
 | `condition((0,))` | Fix its displacement to zero. |
 | `profile((0,))` | Minimize over its displacement. The deprecated `marginalize` has this meaning. |
 | `integrate((0,))` | Integrate the density over its displacement, including the Gaussian volume. |
+
+Profiling requires a positive semidefinite eliminated block. A flat
+direction is allowed only when the omitted score and all couplings to
+retained coordinates have zero component along it. Otherwise the minimum
+is unbounded and `profile` raises. Retained curvature may be indefinite.
 
 For an eliminated block of size $k$, integration adds
 $(\log\det H_{aa}-k\log(2\pi))/2$ to the profile cost. The block must be
@@ -54,6 +61,12 @@ when there are fewer outputs than inputs.
 For a rank-deficient design, use `variance(weights)` to ask about a
 particular linear combination. A row measuring only $x+y$ gives finite
 variance for weights `[1., 1.]` and infinite variance for `[1., 0.]`.
-The support test uses the root in unit-column coordinates. A model built
+The support test uses the root in unit-column coordinates and retains
+the original column scales through elimination. A substitution measures
+each new column against the sum of its input contributions in absolute
+value. This keeps roundoff from masquerading as information after
+cancellation. A nonzero weight on a zero column always gives infinite
+variance. Weights must be real and finite, and relative rank cutoffs
+must be finite and nonnegative. A model built
 from `from_information` can retain an indefinite Hessian and has no root
 for this diagnostic.

@@ -14,6 +14,15 @@ COARSEST = np.float32
 """Coarsest precision supported by structural comparisons."""
 
 
+def _checked(value, valid, message):
+    """Keep the check attached to the result under transformations."""
+    if is_traced(valid):
+        return eqx.error_if(value, ~valid, message)
+    if not valid:
+        raise ValueError(message)
+    return value
+
+
 def _working_dtype(*values, dtype=None):
     """Choose the least precise floating operand, ignoring integer counts."""
     if dtype is not None:
