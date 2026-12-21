@@ -649,6 +649,10 @@ class BudgetGuard:
             The test report, with budget problems added to a passing call report.
         """
         report = yield
+        # Subtests also emit call reports, even during fixture setup and
+        # teardown. Only the enclosing call has a completed compile count.
+        if call.when == "call" and item.nodeid not in self._call_compiles:
+            return report
         now_backend = compiles.backend_seconds()
         backend_s = now_backend - self._mark_backend_s
         self._mark_backend_s = now_backend
@@ -662,9 +666,7 @@ class BudgetGuard:
         exec_s = item._testbudget_exec_s
         spent_s = exec_s if self.cfg.exclude_compile_time else report.duration
         tier = _tier(item)
-        n_compiles, compile_s, n_loads = self._call_compiles.pop(
-            item.nodeid, (0, 0.0, 0)
-        )
+        n_compiles, compile_s, n_loads = self._call_compiles.pop(item.nodeid)
         marker = item.get_closest_marker("time_budget")
         limit_s = (
             float(marker.args[0])

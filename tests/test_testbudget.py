@@ -51,6 +51,31 @@ def test_sleepy():
 """
 
 
+def test_subtests_share_one_budget(project, tmp_path):
+    """Charge the enclosing call once even when it reports subtests."""
+    out = tmp_path / "budget.json"
+    body = """
+import pytest
+
+@pytest.fixture
+def cases(subtests):
+    with subtests.test(phase="setup"):
+        assert True
+    yield range(2)
+    with subtests.test(phase="teardown"):
+        assert True
+
+def test_cases(cases, subtests):
+    for i in cases:
+        with subtests.test(i=i):
+            assert i < 2
+"""
+    result = project(body=body, args=("--budget-json", str(out)))
+    assert result.ret == 0
+    records = json.loads(out.read_text())["records"]
+    assert [record["nodeid"] for record in records] == ["test_demo.py::test_cases"]
+
+
 def test_over_budget_fails_in_enforce_mode(project):
     """Fails if an over-budget unit test passes silently under enforce."""
     result = project('mode = "enforce"\nunit_s = 0.1', SLEEPY)
