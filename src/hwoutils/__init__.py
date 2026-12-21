@@ -13,6 +13,8 @@ except ModuleNotFoundError:
     __version__ = "unknown"
 
 _EXPORTS = {
+    "Layout": "quadratic",
+    "Quadratic": "quadratic",
     "PrecisionError": "precision",
     "ResolvedBlock": "blocks",
     "angles": "angles",
