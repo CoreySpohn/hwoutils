@@ -71,7 +71,7 @@ class Quadratic(eqx.Module):
     _information: jax.Array | None
     _offset: jax.Array
     _norms: jax.Array | None = None
-    _rows: int = eqx.field(static=True, default=0)
+    _rows: jax.Array | None = None
 
     def __check_init__(self):
         """Check the representation and dimensions."""
@@ -173,7 +173,7 @@ class Quadratic(eqx.Module):
             None,
             jnp.zeros_like(rho),
             norms,
-            rows,
+            jnp.asarray(rows, dtype=jnp.int32),
         )
 
     @classmethod
@@ -227,7 +227,7 @@ class Quadratic(eqx.Module):
             raise ValueError("Rank requires a root")
         a = self.R / jnp.where(self._norms > 0, self._norms, 1)
         s = jnp.linalg.svd(a, compute_uv=False)
-        return rank_mask(s, max(self._rows, self.g.size), rtol).sum()
+        return rank_mask(s, jnp.maximum(self._rows, self.g.size), rtol).sum()
 
     def principal_cosines(self, left, right):
         """Cosines between two column groups, zero padded for null directions.
@@ -249,7 +249,7 @@ class Quadratic(eqx.Module):
             norms = self._norms[ix]
             a = self.R[:, ix] / jnp.where(norms > 0, norms, 1)
             u, s, _ = jnp.linalg.svd(a, full_matrices=False)
-            bases.append(u * rank_mask(s, max(self._rows, self.g.size)))
+            bases.append(u * rank_mask(s, jnp.maximum(self._rows, self.g.size)))
         return jnp.linalg.svd(bases[0].T @ bases[1], compute_uv=False)
 
     def solve(self, rhs):
@@ -409,7 +409,7 @@ class Quadratic(eqx.Module):
         scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
         a = a / scale
         score = self.g[j] / scale
-        size = max(self._rows, self.g.size)
+        size = jnp.maximum(self._rows, self.g.size)
         s = jnp.linalg.svd(a, compute_uv=False)
         mask = rank_mask(s, size, rtol)
         regular = jnp.all(mask)

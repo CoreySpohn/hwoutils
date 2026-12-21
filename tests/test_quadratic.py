@@ -108,3 +108,13 @@ def test_batched_gradient():
     np.testing.assert_allclose(
         grad, 2 * x / (2 + x * x) + 2 / x, rtol=0, atol=float(ulps(64, 3.0))
     )
+
+
+def test_streaming_rows():
+    """Adding blocks in a scan preserves the carry structure and rank."""
+    block = Quadratic.from_whitened(jnp.eye(2))
+    result, _ = jax.lax.scan(lambda q, _: (q.add(block), None), block, None, length=3)
+    assert result.rank() == 2
+    np.testing.assert_allclose(
+        result.H, 4 * np.eye(2), rtol=0, atol=float(ulps(16, 4.0))
+    )
