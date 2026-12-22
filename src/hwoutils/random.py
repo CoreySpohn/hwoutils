@@ -34,8 +34,7 @@ def poisson(key: Array, mean: ArrayLike, shape: tuple[int, ...] | None = None) -
         The counts, as integers.
     """
     mean = jnp.asarray(mean)
-    few = mean < _FEW
+    half = jnp.where(mean < _FEW, mean / 2, jnp.zeros_like(mean))
     first, second = jax.random.split(key)
     draw = partial(jax.random.poisson, shape=shape, method="approximate")
-    counts = draw(first, jnp.where(few, mean / 2, mean))
-    return counts + draw(second, jnp.where(few, mean / 2, 0.0))
+    return draw(first, mean - half) + draw(second, half)

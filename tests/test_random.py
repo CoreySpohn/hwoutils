@@ -1,11 +1,13 @@
 """Random draws against the closed form of their distribution."""
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from scipy.stats import poisson as law
 
 from hwoutils.random import poisson
+from hwoutils.testing import assert_precision_closed
 
 COUNT = 1_000_000
 
@@ -39,3 +41,13 @@ def test_few_counts_have_the_exact_distribution(mean):
     enough = wanted > 10
     parts = (found - wanted)[enough] ** 2 / wanted[enough]
     assert parts.sum() < enough.sum() + 5 * (2 * enough.sum()) ** 0.5
+
+
+@pytest.mark.float64_only(reason="Traces a float32 mean with x64 enabled.")
+def test_a_mean_in_single_precision_stays_so(monkeypatch):
+    """What the function does around JAX's own draw keeps the precision of the mean.
+
+    Fails if a constant of the split into two draws is made in float64.
+    """
+    monkeypatch.setattr(jax.random, "poisson", lambda key, mean, **_: mean)
+    assert_precision_closed(poisson, jax.random.key(0), jnp.ones(3, dtype=jnp.float32))
