@@ -18,6 +18,7 @@ its kind and a line in ``REGISTER``.
 
 from typing import Literal, NamedTuple
 
+import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
@@ -231,16 +232,20 @@ def as_status(words: ArrayLike) -> Array:
     Raises:
         TypeError: If they are not integers. A boolean mask does not say which of its
             values is good.
-        ValueError: If a concrete word does not fit in 32 bits.
+        ValueError: If a concrete word does not fit in 32 bits. A traced one raises an
+            error when the compiled function runs.
     """
-    words = jnp.asarray(words)
+    # On the host if it can be: JAX itself drops the high bits when it has no int64.
+    words = np.asarray(words) if is_concrete(words) else jnp.asarray(words)
     if not jnp.issubdtype(words.dtype, jnp.integer):
         raise TypeError("status must hold integer words, with 0 for known")
-    if is_concrete(words):
-        host = np.asarray(words)
-        if np.any((host < -(1 << 31)) | (host >= 1 << 32)):
+    if words.dtype.itemsize > 4:
+        lost = abs(words >> 31) > 1
+        if not is_concrete(words):
+            words = eqx.error_if(words, lost, "a status word must fit in 32 bits")
+        elif np.any(lost):
             raise ValueError("a status word must fit in 32 bits")
-    return words.astype(jnp.int32)
+    return jnp.asarray(words.astype(np.int32))
 
 
 def status_names(status: int) -> tuple[str, ...]:

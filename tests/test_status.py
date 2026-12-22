@@ -58,10 +58,16 @@ def test_words_are_stored_in_32_bits_and_read_as_names():
     assert top.dtype == np.int32 and top == np.iinfo(np.int32).min
     with pytest.raises(TypeError, match="integer words"):
         as_status(np.ones(3, bool))
+    for wide in (np.int64(1 << 32), np.int64(-(1 << 31) - 1), np.uint64(1 << 63)):
+        with pytest.raises(ValueError, match="32 bits"):
+            as_status(wide)
+    compiled = jax.jit(as_status)
     if jax.config.jax_enable_x64:
-        for wide in (1 << 32, -(1 << 31) - 1):
-            with pytest.raises(ValueError, match="32 bits"):
-                as_status(np.int64(wide))
+        for word in (0, (1 << 32) - 1, -(1 << 31)):
+            assert compiled(np.int64(word)) == as_status(np.int64(word))
+        for wide in (np.int64(1 << 40), np.uint64((1 << 64) - 1)):
+            with pytest.raises(Exception, match="32 bits"):
+                compiled(wide)
     word = PIXEL_UNKNOWN | BLUR_LEFT_OUT | 1 << 30
     assert status_names(word) == ("PIXEL_UNKNOWN", "BLUR_LEFT_OUT", "bit 30")
     assert status_names(top) == ("bit 31",) and status_names(0) == ()
