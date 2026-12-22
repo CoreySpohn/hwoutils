@@ -3,7 +3,9 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 from scipy.interpolate import CubicSpline
+from scipy.special import i1
 
 from hwoutils import kernels as k
 from hwoutils.testing import ulps
@@ -128,3 +130,42 @@ def test_not_a_knot(precision):
         np.testing.assert_allclose(
             y, (x[:-1] + delta) ** power, rtol=0, atol=float(ulps(64, samples.max()))
         )
+
+
+@pytest.mark.parametrize(
+    ("half", "cycles"), [(16, 0.375), (8, 0.225), (6, 0.225), (3, 0.3)]
+)
+def test_a_windowed_sinc_reads_waves_to_its_promise(half, cycles):
+    """The worst wave up to ``cycles`` per sample misses 0.4 to 1.2 times exp(-beta).
+
+    Fails for a window of another width or shape, or a sinc of another period. The
+    waves are the truth. Both backends give the weights to rounding.
+    """
+    beta = np.pi * half * (1 - 2 * cycles)
+    at = np.linspace(0, 1, 33)
+    samples = np.arange(-half, half + 2)
+    u = at[:, None] - samples
+    weights = k.kaiser_sinc(u, half, beta, xp=np)
+    np.testing.assert_allclose(
+        k.kaiser_sinc(jnp.asarray(u), half, beta), weights, rtol=0, atol=ulps(16, 1.0)
+    )
+    np.testing.assert_array_equal(weights[np.abs(u) >= half], 0)
+    np.testing.assert_allclose(weights[0], samples == 0, atol=ulps(4, 1.0))
+    turn = 2j * np.pi * np.linspace(0, cycles, 101)[:, None]
+    missed = np.abs(np.exp(turn * samples) @ weights.T - np.exp(turn * at)).max()
+    assert 0.4 < missed / np.exp(-beta) < 1.2
+
+
+def test_the_kaiser_numerator_keeps_its_slopes_at_the_edge():
+    """Slopes of I0(beta sqrt(s)) at s = 0, from sum((beta^2 s / 4)^k / k!^2).
+
+    Fails if a derivative goes through the root, which gives NaN there.
+    """
+    slopes, step = [], k.i0_sqrt
+    for _ in range(3):
+        step = jax.grad(step)
+        slopes.append(step(jnp.array(0.0), jnp.array(12.0)))
+    np.testing.assert_allclose(slopes, [36, 36**2 / 2, 36**3 / 6], rtol=ulps(8, 1.0))
+    in_beta = jax.grad(k.i0_sqrt, 1)(jnp.array(0.7), jnp.array(3.0))
+    root = np.sqrt(0.7)
+    np.testing.assert_allclose(in_beta, root * i1(3 * root), rtol=ulps(16, 1.0))
