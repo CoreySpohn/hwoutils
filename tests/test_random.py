@@ -19,7 +19,17 @@ def test_the_scatter_of_many_counts(mean):
     assert abs(miss.std() - 1) < 5 / (2 * COUNT) ** 0.5
 
 
-@pytest.mark.parametrize("mean", [0.01, 0.3, 3.0, 9.0, 11.0, 40.0])
+@pytest.mark.parametrize("mean", [4.0, 5.0, 6.5, 6.99, 7.01, 12.0])
+def test_the_brightest_of_many_faint_pixels(mean):
+    """Fails if a draw ends before its law does: 0 pixels of 20 counts for 64 at 6.5."""
+    high = int(law.isf(2e-5, mean)) + 1
+    draws = [poisson(jax.random.key(seed), mean, (COUNT,)) for seed in range(4)]
+    found = sum(int(np.sum(np.asarray(one) >= high)) for one in draws)
+    wanted = 4 * COUNT * law.sf(high - 1, mean)
+    assert abs(found - wanted) < 5 * wanted**0.5
+
+
+@pytest.mark.parametrize("mean", [0.0, 0.01, 0.3, 3.0, 6.9, 7.1, 11.0, 40.0])
 def test_few_counts_have_the_exact_distribution(mean):
     """Fails if the approximation shows where the counts can be told apart."""
     drawn = np.asarray(poisson(jax.random.key(1), mean, (COUNT,)))
