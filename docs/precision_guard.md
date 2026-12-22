@@ -19,6 +19,7 @@ Each rule enforces one numbered rule of the stack contract:
 | `default-close` | PREC-13 | `allclose` or `isclose` with a default tolerance |
 | `enable-x64` | PREC-14 | Any `enable_x64` scope or call in library `src/` |
 | `test-x64` | PREC-17 | A test module or conftest that sets or reads the x64 flag |
+| `poisson-method` | PREC-21 | `jax.random.poisson` in `src/` without `method=`: the default accepts draws in 32 bits, and their scatter is 2 percent too large at a mean of 1e6 and 32 percent at 1e9 |
 
 ## Waivers
 

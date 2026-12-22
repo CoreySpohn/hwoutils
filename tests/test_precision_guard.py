@@ -212,6 +212,18 @@ i = near(a, b, rtol=0, atol=1e-10)
             ["small-tolerance"] * 4 + ["default-close"] + ["small-tolerance"] * 2,
         ),
         (
+            "src/example.py",
+            """
+import jax
+from jax import random
+a = jax.random.poisson(key, mean)
+b = random.poisson(key, mean, method="approximate")
+c = random.poisson(key, mean, shape=(3,))
+d = generator.poisson(mean)
+""",
+            ["poisson-method"] * 2,
+        ),
+        (
             "tests/test_sample.py",
             """
 import os

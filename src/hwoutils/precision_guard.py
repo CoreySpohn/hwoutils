@@ -34,10 +34,11 @@ RULE_IDS = {
     "default-close": "PREC-13",
     "enable-x64": "PREC-14",
     "test-x64": "PREC-17",
+    "poisson-method": "PREC-21",
 }
 # Only a rule whose text allows an exception accepts a waiver: PREC-3 (a
 # host-side wide dtype). PREC-1, 12 (tag the constant instead), 13, 14 (use
-# hwoutils.host_build) and 17 allow none.
+# hwoutils.host_build), 17 and 21 allow none.
 WAIVABLE = frozenset({"PREC-3"})
 _SCOPE_OWNERS = {
     ("hwoutils", "precision.py"),
@@ -106,6 +107,10 @@ _MESSAGES = {
     "small-tolerance": "Derive the tolerance or use a named constant with a tol tag.",
     "default-close": "Specify both tolerances explicitly.",
     "test-x64": "Select the precision lane through the pytest plugin.",
+    "poisson-method": (
+        "Pass method='approximate': the default accepts draws in 32 bits, and "
+        "their scatter is wrong from a mean of about 1e6 on."
+    ),
     "enable-x64": (
         "A bare enable_x64 scope cannot be waived; build once through "
         "hwoutils.host_build."
@@ -381,6 +386,10 @@ class _Guard(ast.NodeVisitor):
                             self._report(leaf, "jnp-dtype", node)
             if func in _JAX_WIDE:
                 self._report(node, "jnp-dtype", node)
+            if func == "jax.random.poisson" and not any(
+                key.arg == "method" for key in node.keywords
+            ):
+                self._report(node, "poisson-method", node)
             for key in node.keywords:
                 if key.arg in _TOLERANCES:
                     self._tolerance(key.value, node)
