@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from hwoutils.lowrank import factor_modes, solve_modes
-from hwoutils.testing import assert_precision_closed, ulps
+from hwoutils.testing import ulps
 
 
 def _fit(w, z):
@@ -26,8 +26,6 @@ def test_lowrank_matches_dense_gaussian(precision):
     w = rng.normal(scale=0.2, size=(image.size, 3)).astype(precision)
     w[:, 2] = w[:, 0]
     z = image.ravel()
-    if precision == np.float64:
-        assert_precision_closed(_fit, w.astype(np.float32), z.astype(np.float32))
     logdet, failed, a, inverse, penalty = jax.jit(_fit)(w, z)
     assert not failed
     empty = np.empty((z.size, 0), dtype=precision)

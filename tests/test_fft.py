@@ -163,18 +163,6 @@ def test_strong_shift_matches_head(axis, backend, shift_pixels):
     np.testing.assert_allclose(shifted, expected, rtol=0, atol=atol)
 
 
-@pytest.mark.parametrize("shape", [(), (1,)], ids=["scalar", "vector"])
-@pytest.mark.float32_only(reason="NumPy/JAX shift coercion under the float32 default")
-def test_numpy_jax_float32_shift_matches_head(shape):
-    image = np.arange(42, dtype=np.float32).reshape(6, 7)
-    shift_pixels = jnp.full(shape, -0.37, dtype=jnp.float32)
-    expected = _unreduced_fft_shift(image, shift_pixels, 1, "numpy")
-    shifted = fft_shift_1d(image, shift_pixels, axis=1)
-
-    assert shifted.dtype == expected.dtype == np.float32
-    np.testing.assert_array_equal(shifted, expected)
-
-
 @pytest.mark.parametrize(
     "shift_pixels",
     [

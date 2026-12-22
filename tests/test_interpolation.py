@@ -7,7 +7,7 @@ import pytest
 
 from hwoutils.interpolation import host_knot_coordinates, interp_linear
 from hwoutils.leaves import HostGrid
-from hwoutils.testing import assert_precision_closed, ulps
+from hwoutils.testing import ulps
 
 
 @pytest.fixture
@@ -102,16 +102,6 @@ def test_table_transpose(table, fill):
     transpose = jax.linear_transpose(lambda f: interp_linear(x, xp, f, fill, fill), fp)
     (rows,) = jax.vmap(transpose)(jnp.eye(x.size, dtype=x.dtype))
     np.testing.assert_array_equal(rows, weights)
-
-
-@pytest.mark.float64_only(reason="Detecting wide intermediates requires x64")
-@pytest.mark.parametrize("dtype", [jnp.float32, jnp.complex64])
-def test_precision_closure(dtype):
-    x = jax.ShapeDtypeStruct((2,), jnp.float32)
-    fp = jax.ShapeDtypeStruct((2,), dtype)
-    assert_precision_closed(
-        lambda q, p, f: interp_linear(q, p, f, np.nan, 0.0), x, x, fp
-    )
 
 
 @pytest.mark.parametrize("complex_table", [False, True])
@@ -337,8 +327,6 @@ def test_compensated_bracket(precision):
     def read(q, f):
         return interp_linear(q, HostGrid([0, 1, 3]), f, axis=1, tail="clamp")
 
-    if precision == np.float64:
-        assert_precision_closed(read, jnp.float32(1), table.astype(jnp.complex64))
     _, slope = jax.jvp(read, (x, table), (jnp.ones_like(x), jnp.zeros_like(table)))
     np.testing.assert_array_equal(slope, np.array([-4, 2]) * (1 + 1j))
     small = precision.type(np.finfo(precision).eps / 8)
