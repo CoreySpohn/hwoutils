@@ -46,9 +46,10 @@ REACH_UNRESOLVED = 1 << 13
 OUTSIDE_RANGE = 1 << 14
 INVALID_INPUT = 1 << 15
 SOURCE_LEFT_OUT = 1 << 16
-DISK_LEFT_OUT = 1 << 17
+GROUPS_LEFT_OUT = 1 << 17
 MISFIT_LEFT_OUT = 1 << 18
 BLUR_LEFT_OUT = 1 << 19
+SUSPECT = 1 << 20
 REJECTED = 1 << 24
 
 
@@ -172,10 +173,10 @@ REGISTER = (
         "the light of a source that the optics cannot place is missing",
     ),
     Bit(
-        "DISK_LEFT_OUT",
-        DISK_LEFT_OUT,
-        "coronagraphoto",
-        "a noticeable share of a disk's light comes from outside the cells",
+        "GROUPS_LEFT_OUT",
+        GROUPS_LEFT_OUT,
+        "instrumentarium",
+        "the slope of a pixel leaves out a part of its ramps, and its noise says so",
     ),
     Bit(
         "MISFIT_LEFT_OUT",
@@ -187,7 +188,13 @@ REGISTER = (
         "BLUR_LEFT_OUT",
         BLUR_LEFT_OUT,
         "coronagraphoto",
-        "a source moves noticeably within a time bin and is drawn at one place",
+        "a source moves farther than the resolution within a time bin",
+    ),
+    Bit(
+        "SUSPECT",
+        SUSPECT,
+        "instrumentarium",
+        "the archive flags a pixel without rejecting it",
     ),
     Bit(
         "REJECTED", REJECTED, "coronagraphoto", "the record itself says that it is bad"
