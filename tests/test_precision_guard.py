@@ -215,13 +215,23 @@ i = near(a, b, rtol=0, atol=1e-10)
             "src/example.py",
             """
 import jax
+from functools import partial
+from hwoutils.random import poisson
 from jax import random
-a = jax.random.poisson(key, mean)
-b = random.poisson(key, mean, method="approximate")
-c = random.poisson(key, mean, shape=(3,))
-d = generator.poisson(mean)
+from jax.random import poisson as arrivals
+a = jax.random.poisson(key, mean, method="approximate")
+b = random.poisson(key, mean)
+c = arrivals(key, mean)
+d = partial(jax.random.poisson, shape=(3,))
+e = poisson(key, mean)
+f = generator.poisson(mean)
 """,
-            ["poisson-method"] * 2,
+            ["jax-poisson"] * 4,
+        ),
+        (
+            "src/hwoutils/random.py",
+            "import jax\ndraw = jax.random.poisson\n",
+            [],
         ),
         (
             "tests/test_sample.py",
