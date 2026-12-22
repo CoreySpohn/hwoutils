@@ -26,13 +26,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from hwoutils.constants import d2s
+from hwoutils.constants import MJD_ZERO_JD, d2s
 
 if TYPE_CHECKING:
     import jax
     from astropy.time import Time
 
-_MJD_OFFSET_D = 2400000.5  # JD - MJD [d]
 _SCALES = ("tdb", "tt", "tcb", "tai", "utc")
 
 
@@ -131,7 +130,7 @@ class Epoch:
             )
         if jd is not None:
             return (np.asarray(jd, dtype=np.float64) - self.jd1) - self.jd2
-        shift = self.jd1 - _MJD_OFFSET_D
+        shift = self.jd1 - MJD_ZERO_JD
         return (np.asarray(mjd, dtype=np.float64) - shift) - self.jd2
 
     def jd(self, time_d) -> np.ndarray:
