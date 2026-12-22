@@ -7,12 +7,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from astropy.time import Time
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from hwoutils import PrecisionError, elapsed_seconds
 from hwoutils.constants import d2s
-from hwoutils.epoch import Epoch, days_to_seconds
+from hwoutils.epoch import Epoch, as_time, days_to_seconds, read_date, seconds_between
 from hwoutils.precision import precision_of
 from hwoutils.testing import ulps
 
@@ -414,3 +415,49 @@ def test_elapsed_seconds_traced_gradient(precision):
     actual = jax.grad(convert)(time)
     assert actual.dtype == precision
     assert np.all(np.abs(actual - expected) <= ulps(1, expected))
+
+
+def test_dates_count_real_seconds_between_scales():
+    """Fails if a leap second, a time scale or a day is lost.
+
+    UTC had a leap second at the end of 2016. On 2023-11-04 TDB was ahead of UTC by
+    37 s (leap seconds) + 32.184 s (TT) - 1.4 ms (the annual term).
+    """
+    midnight = read_date("2017-01-01T00:00:00Z")
+    for clock, elapsed in (("59", -2.0), ("60", -1.0), ("60.5", -0.5)):
+        start = read_date(f"2016-12-31T23:59:{clock}Z")
+        np.testing.assert_allclose(seconds_between(midnight, start), elapsed, atol=1e-9)
+    assert as_time(midnight).isot == "2017-01-01T00:00:00.000"
+
+    day = Epoch(2460252.5, scale="tdb")
+    ahead = 37 + 32.184 - 0.00146
+    for start in (
+        read_date("2023-11-04T03:12:00.125Z"),
+        read_date("2023-11-04T03:12:00.125", scale="utc"),
+        read_date(Time("2023-11-04T03:12:00.125", scale="utc")),
+        # A 64-bit MJD of today has steps of 0.6 microseconds.
+        read_date(mjd=60252 + 11520.125 / 86400, scale="utc"),
+        read_date("2023-11-04T03:12:37.125", scale="tai"),
+    ):
+        np.testing.assert_allclose(
+            seconds_between(day, start), 11520.125 + ahead, atol=1e-5
+        )
+    dynamical = read_date("2023-11-04T03:12:00", scale="tdb")
+    np.testing.assert_allclose(seconds_between(day, dynamical), 11520.0, atol=1e-9)
+    far = read_date("2045-01-01", scale="tdb")
+    assert seconds_between(day, far) == (far.jd1 + far.jd2 - 2460252.5) * 86400
+
+
+def test_a_date_that_leaves_a_guess_is_refused():
+    """Fails if a date without a scale, or with two, is read as one of them."""
+    for date, scale, words in (
+        ("2023-11-04T03:12:00Z", "tdb", "is utc"),
+        ("2023-11-04T03:12:00+02:00", "utc", "cannot read"),
+        ("2045-01-01T00:00:00Z", None, "leap seconds that nobody knows"),
+        ("2023-11-04T03:12:00", None, "which time scale"),
+        (None, "utc", "either a date or mjd"),
+    ):
+        with pytest.raises(ValueError, match=words):
+            read_date(date, scale=scale)
+    with pytest.raises(ValueError, match="which time scale"):
+        read_date(mjd=60252.0)

@@ -10,13 +10,19 @@ The epoch is a two-part Julian date (``jd1 + jd2``), the convention of the
 SOFA/ERFA libraries, which keeps the subtraction exact well below a
 microsecond. ``scale`` labels the time scale; no conversion between scales
 is applied, and mixing scales raises.
+
+``read_date`` makes an epoch from a written date, and ``seconds_between`` counts from
+one to another across scales and leap seconds. They need astropy, which knows both:
+install ``hwoutils[dates]``.
 """
 
 from __future__ import annotations
 
 import math
+import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -24,6 +30,7 @@ from hwoutils.constants import d2s
 
 if TYPE_CHECKING:
     import jax
+    from astropy.time import Time
 
 _MJD_OFFSET_D = 2400000.5  # JD - MJD [d]
 _SCALES = ("tdb", "tt", "tcb", "tai", "utc")
@@ -149,6 +156,92 @@ class Epoch:
         """
         self._check_scale(other)
         return (self.jd1 - other.jd1) + (self.jd2 - other.jd2)
+
+
+@contextmanager
+def _refuse_guesses(what):
+    """Turn a bad date, or one whose leap seconds nobody knows, into a short error."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            yield
+    except (ValueError, Warning) as error:
+        raise ValueError(
+            f"cannot read {what}. Write 2023-11-04T03:12:00Z for UTC, or leave out "
+            "the Z and give the scale. UTC in the far future has leap seconds that "
+            "nobody knows yet: use TDB or TT there"
+        ) from error
+
+
+def read_date(
+    date: Any = None, *, mjd: float | None = None, scale: str | None = None
+) -> Epoch:
+    """Return the instant of a date, on a stated time scale.
+
+    Args:
+        date: ISO 8601 such as ``"2023-11-04T03:12:00.125Z"``, where Z says UTC, or
+            without the Z if ``scale`` is given. An ``astropy.time.Time`` or an
+            ``Epoch`` states its scale itself.
+        mjd: Modified Julian date, in place of ``date``. A 64-bit one is rounded to
+            about a microsecond.
+        scale: Time scale: ``"utc"``, ``"tai"``, ``"tt"``, ``"tdb"`` or ``"tcb"``.
+
+    Returns:
+        The instant on that scale. Leap seconds are kept.
+    """
+    from astropy.time import Time
+
+    if (date is None) == (mjd is None):
+        raise ValueError("give either a date or mjd=")
+    stated = getattr(date, "scale", None)
+    if isinstance(date, str) and date.endswith("Z"):
+        date, stated = date[:-1], "utc"
+    if stated and scale and stated != scale:
+        raise ValueError(f"{date} is {stated}, and the scale is given as {scale}")
+    scale = stated or scale
+    if scale is None:
+        raise ValueError(
+            f"say on which time scale {mjd if date is None else date} is, for example "
+            'with scale="utc"; UTC and TDB differ by more than a minute'
+        )
+    if hasattr(date, "jd1"):
+        return Epoch(date.jd1, date.jd2, scale)
+    with _refuse_guesses(f"{mjd if date is None else date!r} on the scale {scale!r}"):
+        if date is None:
+            instant = Time(mjd, format="mjd", scale=scale)
+        else:
+            instant = Time(date, scale=scale)
+        return Epoch(instant.jd1, instant.jd2, scale)
+
+
+def seconds_between(first: Epoch, last: Epoch) -> float:
+    """Return the seconds from one instant to another, on the scale of the first.
+
+    A difference of two UTC times is one of TAI, so it counts the leap seconds.
+
+    Args:
+        first: The instant to count from.
+        last: The instant to count to, on any scale.
+
+    Returns:
+        Elapsed seconds, negative if ``last`` is earlier.
+    """
+    with _refuse_guesses(f"the time from {first} to {last}"):
+        return float((getattr(as_time(last), first.scale) - as_time(first)).sec)
+
+
+def as_time(instant: Epoch) -> Time:
+    """Return an instant as an ``astropy.time.Time``, which converts between scales.
+
+    Args:
+        instant: The instant.
+
+    Returns:
+        The same instant on the same scale.
+    """
+    from astropy.time import Time
+
+    return Time(instant.jd1, instant.jd2, format="jd", scale=instant.scale)
 
 
 def days_to_seconds(time_d):

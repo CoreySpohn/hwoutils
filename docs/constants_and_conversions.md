@@ -86,6 +86,11 @@ An epoch carries a time scale label, `tdb` by default, and never converts betwee
 scales. Handing it a time object such as an `astropy.time.Time` on a different scale
 raises, instead of treating the two scales as one.
 
+`read_date("2023-11-04T03:12:00Z")` makes an epoch from a written date, and
+`seconds_between(epoch, start)` counts from one to another across scales, leap
+seconds included. Both are in `hwoutils.epoch` and need astropy, which
+`pip install "hwoutils[dates]"` brings.
+
 Use `elapsed_seconds` from the JAX extra to convert times in days to seconds
 from a Python float origin. A nonzero origin requires double-precision
 subtraction, so absolute float32 times raise `PrecisionError`. If the

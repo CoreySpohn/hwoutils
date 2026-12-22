@@ -19,6 +19,7 @@ classifiers = [
 dependencies = ["numpy>=2.2"]
 [project.optional-dependencies]
 jax = ["jax>=0.12.1", "jaxlib>=0.12.1", "equinox>=0.13.4", "scipy>=1.15"]
+dates = ["astropy>=6.1"]
 dev = ["pre-commit"]
 docs = [
   "sphinx",
@@ -30,7 +31,7 @@ docs = [
   "matplotlib",
 ]
 test = [
-  "hwoutils[jax]",
+  "hwoutils[dates,jax]",
   "pytest>=9.0",
   "hypothesis>=6.79.1",
   "psutil>=5.9.4",
@@ -38,7 +39,6 @@ test = [
   "pytest-testmon>=2.0.7",
   "pytest-markdown-docs>=0.5.1",
   "pytest-timeout>=1.3.1",
-  "astropy>=6.1",
   "numpy>=2.2",
   "scipy>=1.15",
 ]
@@ -76,7 +76,7 @@ select = ["B", "D", "E", "F", "I", "UP", "RUF", "NPY"]
 convention = "google"
 
 [dependency-groups]
-dev = ["astropy", "hypothesis", "hwoutils[jax]"]
+dev = ["hypothesis", "hwoutils[dates,jax]"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hwoutils"]
