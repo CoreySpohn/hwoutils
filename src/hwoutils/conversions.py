@@ -1,15 +1,29 @@
 """Unit conversion functions using centralized constants.
 
-Arithmetic functions accept Python scalars, NumPy arrays and JAX arrays.
-Only logarithmic functions load JAX, on first call. Functions
+Functions accept Python scalars, NumPy arrays and JAX arrays, and none of them
+loads JAX: a logarithm of a JAX array takes it from the caller's import. Functions
 are not JIT-compiled so JAX can fuse them into larger computation graphs.
 """
+
+import sys
+
+import numpy as np
 
 from hwoutils import constants as const
 from hwoutils.constants import AB_ZERO_POINT_JY as AB_ZERO_POINT_JY
 
 JY_OVER_H = const.Jy / const.h
 H_OVER_JY = const.h / const.Jy
+
+
+def _log10(x):
+    # Only a program that already holds a JAX array gets the JAX logarithm.
+    jax = sys.modules.get("jax")
+    if jax is not None and isinstance(x, jax.Array):
+        return jax.numpy.log10(x)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.log10(x)
+
 
 # ---------------------------------------------------------------------------
 # Flux conversions
@@ -62,6 +76,9 @@ def photons_per_nm_per_m2_to_w_per_nm_per_m2(flux_phot, wavelength_nm):
 def w_per_nm_per_m2_to_photons_per_nm_per_m2(flux_w, wavelength_nm):
     """Convert W/nm/m^2 to photons/s/nm/m^2, retaining any per-sr factor.
 
+    The photon energy does not depend on the density coordinate, so a density
+    per um comes out per um.
+
     Args:
         flux_w: Flux density [W/nm/m^2], or per sr if a per-sr density.
         wavelength_nm: Wavelength [nm], broadcast against ``flux_w``.
@@ -69,7 +86,7 @@ def w_per_nm_per_m2_to_photons_per_nm_per_m2(flux_w, wavelength_nm):
     Returns:
         Flux density [photons/s/nm/m^2], with the same per-sr factor as the input.
     """
-    return flux_w * wavelength_nm / (const.h * const.c / const.nm2m)
+    return flux_w / (const.h * const.c / (wavelength_nm * const.nm2m))
 
 
 def w_per_nm_per_m2_to_cgs_per_wavenumber(flux_w, wavelength_nm):
@@ -117,21 +134,23 @@ def contrast_to_delta_mag(contrast):
     """Convert a flux ratio F / F_ref to m - m_ref (same photometric band).
 
     Zero gives +inf and negative ratios give NaN, without clipping. Callers
-    requiring a finite floor must apply it explicitly. JAX loads on first call.
+    requiring a finite floor must apply it explicitly. A flux ratio per arcsec^2
+    gives a surface brightness in magnitudes per arcsec^2.
 
     Args:
         contrast: Flux ratio F / F_ref, dimensionless.
 
     Returns:
-        Magnitude difference m - m_ref, a JAX array.
+        Magnitude difference m - m_ref, a JAX array for a JAX input and NumPy
+        otherwise.
     """
-    import jax.numpy as jnp
-
-    return -2.5 * jnp.log10(contrast)
+    return -2.5 * _log10(contrast)
 
 
 def delta_mag_to_contrast(delta_mag):
     """Convert m - m_ref to the flux ratio F / F_ref in the same band.
+
+    A surface brightness in magnitudes per arcsec^2 gives a flux ratio per arcsec^2.
 
     Args:
         delta_mag: Magnitude difference m - m_ref.
@@ -140,6 +159,77 @@ def delta_mag_to_contrast(delta_mag):
         Flux ratio F / F_ref, dimensionless.
     """
     return 10.0 ** (-0.4 * delta_mag)
+
+
+def power_to_photon_ratio_factor(wavelength_nm, reference_wavelength_nm):
+    """Factor that turns a ratio of intensities in power units into photon units.
+
+    The ratio is that of the intensity at one wavelength to the intensity at a
+    reference wavelength. The photon energies make the whole difference.
+
+    Args:
+        wavelength_nm: Wavelength of the numerator [nm].
+        reference_wavelength_nm: Wavelength of the denominator [nm].
+
+    Returns:
+        ``wavelength_nm / reference_wavelength_nm``, dimensionless.
+    """
+    return wavelength_nm / reference_wavelength_nm
+
+
+# ---------------------------------------------------------------------------
+# Surface brightness
+# ---------------------------------------------------------------------------
+
+
+def w_per_nm_per_m2_per_sr_to_mjy_per_sr(radiance_w, wavelength_nm):
+    """Convert W/nm/m^2/sr to MJy/sr, with ``I_nu = I_lambda * lambda**2 / c``.
+
+    Args:
+        radiance_w: Specific intensity [W/nm/m^2/sr].
+        wavelength_nm: Wavelength [nm], broadcast against ``radiance_w``.
+
+    Returns:
+        Specific intensity [MJy/sr].
+    """
+    per_um = radiance_w * const.um2nm
+    wavelength_um = wavelength_nm / const.um2nm
+    # 1e14: m per um, squared, over W m^-2 Hz^-1 in one MJy.
+    return per_um * wavelength_um**2 * 1e14 / const.c
+
+
+def w_per_nm_per_m2_per_sr_to_ab_mag_per_arcsec2(radiance_w, wavelength_nm):
+    """Convert W/nm/m^2/sr to AB magnitudes per square arcsecond.
+
+    Zero gives +inf and a negative intensity gives NaN.
+
+    Args:
+        radiance_w: Specific intensity [W/nm/m^2/sr].
+        wavelength_nm: Wavelength [nm], broadcast against ``radiance_w``.
+
+    Returns:
+        AB surface brightness [mag/arcsec^2].
+    """
+    per_um = radiance_w * const.um2nm / const.rad2arcsec**2
+    wavelength_um = wavelength_nm / const.um2nm
+    flux_jy = per_um * wavelength_um**2 * 1e14 / const.c * 1e6
+    return contrast_to_delta_mag(flux_jy / AB_ZERO_POINT_JY)
+
+
+def ab_mag_per_arcsec2_to_w_per_nm_per_m2_per_sr(mag_per_arcsec2, wavelength_nm):
+    """Convert AB magnitudes per square arcsecond to W/nm/m^2/sr.
+
+    Args:
+        mag_per_arcsec2: AB surface brightness [mag/arcsec^2].
+        wavelength_nm: Wavelength [nm], broadcast against ``mag_per_arcsec2``.
+
+    Returns:
+        Specific intensity [W/nm/m^2/sr].
+    """
+    wavelength_um = wavelength_nm / const.um2nm
+    mjy_per_arcsec2 = mag_to_flux_jy(mag_per_arcsec2) / 1e6
+    per_um = mjy_per_arcsec2 / (wavelength_um**2 * 1e14 / const.c)
+    return per_um * const.rad2arcsec**2 / const.um2nm
 
 
 def mjy_per_sr_to_jy(surface_brightness, solid_angle_sr):
@@ -385,7 +475,7 @@ def years_to_days(time_years):
     Returns:
         Duration [d].
     """
-    return time_years * 365.25
+    return time_years * const.yr2d
 
 
 def days_to_years(time_days):
@@ -397,7 +487,7 @@ def days_to_years(time_days):
     Returns:
         Duration [yr], Julian years of 365.25 d.
     """
-    return time_days / 365.25
+    return time_days / const.yr2d
 
 
 # ---------------------------------------------------------------------------

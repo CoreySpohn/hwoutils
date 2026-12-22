@@ -35,14 +35,21 @@ RULE_IDS = {
     "enable-x64": "PREC-14",
     "test-x64": "PREC-17",
     "jax-poisson": "PREC-21",
+    "jax-linalg": "PREC-22",
 }
 # Only a rule whose text allows an exception accepts a waiver: PREC-3 (a
 # host-side wide dtype). PREC-1, 12 (tag the constant instead), 13, 14 (use
-# hwoutils.host_build), 17 and 21 allow none.
+# hwoutils.host_build), 17, 21 and 22 allow none.
 WAIVABLE = frozenset({"PREC-3"})
 _SCOPE_OWNERS = {
     ("hwoutils", "precision.py"),
     ("hwoutils", "testing", "precision.py"),
+}
+# The decompositions that hwoutils.linalg holds, under each of JAX's spellings.
+_JAX_LINALG = {
+    f"jax.{module}.linalg.{name}"
+    for module in ("numpy", "scipy", "lax")
+    for name in ("eigh", "eigvalsh", "pinv", "svd", "svdvals")
 }
 _TOL_COMMENT = re.compile(r"#\s*tol:\s*(physical|statistical|algorithm),\s*\S")
 _TOLERANCES = {"atol", "rtol", "tol"}
@@ -110,6 +117,10 @@ _MESSAGES = {
     "jax-poisson": (
         "Draw with hwoutils.random.poisson: by default jax.random.poisson has the "
         "wrong scatter from a mean of about 1e6 on."
+    ),
+    "jax-linalg": (
+        "Decompose with hwoutils.linalg: on a GPU, JAX can hide a NaN in a batch "
+        "of small matrices."
     ),
     "enable-x64": (
         "A bare enable_x64 scope cannot be waived; build once through "
@@ -182,6 +193,7 @@ class _Guard(ast.NodeVisitor):
         self.conftest = self.is_test and parts[-1] == "conftest.py"
         self.flag_owner = scope == "src" and parts in _SCOPE_OWNERS
         self.poisson_owner = parts == ("hwoutils", "random.py")
+        self.linalg_owner = parts == ("hwoutils", "linalg.py")
         self.deferred = 0
         self.call_funcs = set()
         self.used = set()
@@ -252,6 +264,11 @@ class _Guard(ast.NodeVisitor):
         if self._qualified(node) == "jax.random.poisson":
             if not (self.is_test or self.poisson_owner):
                 self._report(node, "jax-poisson", node)
+
+    def _linalg(self, node):
+        if self._qualified(node) in _JAX_LINALG:
+            if not (self.is_test or self.linalg_owner):
+                self._report(node, "jax-linalg", node)
 
     def _flag_call(self, node, func):
         self.call_funcs.add(id(node.func))
@@ -359,6 +376,7 @@ class _Guard(ast.NodeVisitor):
             self._setter(node)
         else:
             self._poisson(node)
+            self._linalg(node)
 
     def generic_visit(self, node: ast.AST) -> None:
         if not isinstance(node, _BLOCKS):
@@ -423,6 +441,7 @@ class _Guard(ast.NodeVisitor):
             elif name in _REFERENCE_ONLY and id(node) not in self.call_funcs:
                 self._flag(node, setting=True)
             self._poisson(node)
+            self._linalg(node)
         self.generic_visit(node)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:

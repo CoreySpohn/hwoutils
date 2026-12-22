@@ -1,5 +1,8 @@
 """Tests for hwoutils.conversions -- unit conversion functions."""
 
+import subprocess
+import sys
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -255,3 +258,54 @@ def test_ab_mag_zero_point():
 
     assert abs(float(mag_to_flux_jy(0.0)) - AB_ZERO_POINT_JY) < 1e-9
     assert abs(AB_ZERO_POINT_JY - 3630.7805477010028) < 1e-9
+
+
+# =============================================================================
+# Surface Brightness
+# =============================================================================
+
+
+@pytest.mark.float64_only(reason="Exact definitions at rtol=1e-12")
+@pytest.mark.parametrize("xp", [np, jnp], ids=["numpy", "jax"])
+def test_surface_brightness_definitions(xp):
+    """Fails for a wrong power of ten, wavelength or solid angle.
+
+    At 1250 nm, 1 W m^-2 um^-1 is 521193.89874711254 MJy (astropy 7.2.2,
+    ``spectral_density``). AB magnitude zero per arcsec^2 is the AB zero point
+    per arcsec^2. A photon of 500 nm carries h c / 500 nm.
+    """
+    wave = xp.asarray(1250.0)
+    radiance = xp.asarray(1e-3)
+    mjy = conv.w_per_nm_per_m2_per_sr_to_mjy_per_sr(radiance, wave)
+    np.testing.assert_allclose(mjy, 521193.89874711254, rtol=1e-12, atol=0)
+    jy_per_arcsec2 = mjy * 1e6 / const.rad2arcsec**2
+    mag = conv.w_per_nm_per_m2_per_sr_to_ab_mag_per_arcsec2(radiance, wave)
+    expected = -2.5 * np.log10(jy_per_arcsec2 / const.AB_ZERO_POINT_JY)
+    np.testing.assert_allclose(mag, expected, rtol=1e-12, atol=0)
+    back = conv.ab_mag_per_arcsec2_to_w_per_nm_per_m2_per_sr(mag, wave)
+    np.testing.assert_allclose(back, radiance, rtol=1e-12, atol=0)
+    photons = conv.w_per_nm_per_m2_to_photons_per_nm_per_m2(1.0, xp.asarray(500.0))
+    np.testing.assert_allclose(photons, 500e-9 / (const.h * const.c), rtol=1e-12)
+    ratio = conv.power_to_photon_ratio_factor(xp.asarray(1000.0), 500.0)
+    np.testing.assert_allclose(ratio, 2.0, rtol=1e-12)
+
+
+def test_logarithms_run_on_numpy_without_jax():
+    """Fails if a conversion loads JAX for a host input, or warns at zero."""
+    code = """
+import sys
+import warnings
+
+import numpy as np
+
+warnings.simplefilter("error")
+from hwoutils import conversions as conv
+
+flux = np.array([1.0, 0.01, 0.0, -1.0], dtype=np.float32)
+delta = conv.contrast_to_delta_mag(flux)
+assert delta.dtype == np.float32
+np.testing.assert_allclose(delta, [-0.0, 5.0, np.inf, np.nan], rtol=2.4e-7)
+assert conv.w_per_nm_per_m2_per_sr_to_ab_mag_per_arcsec2(0.0, 550.0) == np.inf
+assert "jax" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)

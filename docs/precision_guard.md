@@ -20,6 +20,7 @@ Each rule enforces one numbered rule of the stack contract:
 | `enable-x64` | PREC-14 | Any `enable_x64` scope or call in library `src/` |
 | `test-x64` | PREC-17 | A test module or conftest that sets or reads the x64 flag |
 | `jax-poisson` | PREC-21 | `jax.random.poisson` in `src/`: draw with `hwoutils.random.poisson` |
+| `jax-linalg` | PREC-22 | `eigh`, `eigvalsh`, `svd`, `svdvals` and `pinv` of `jax.numpy.linalg`, `jax.scipy.linalg` and `jax.lax.linalg` in `src/`: decompose with `hwoutils.linalg`, which keeps a NaN |
 
 ## Waivers
 

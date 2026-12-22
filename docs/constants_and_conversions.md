@@ -33,7 +33,7 @@ they hold, and each name states its unit in its form:
 | Length | `nm2m`, `m2nm`, `um2m`, `m2um`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m` |
 | Mass | `Msun2kg`, `Mearth2kg`, `Mjup2kg`, `GM_SUN_AU3_PER_D2` |
 | Angle | `rad2arcsec`, `arcsec2rad`, `mas2arcsec`, `arcsec2mas`, `deg2rad`, `rad2deg` |
-| Time | `d2s`, `s2d`, `yr2s`, `s2yr`, `J2000_JD`, `MJD_ZERO_JD` |
+| Time | `d2s`, `s2d`, `yr2d`, `yr2s`, `s2yr`, `J2000_JD`, `MJD_ZERO_JD` |
 
 A name such as `AU2m` reads "AU to metres": multiply a length in AU by it to get
 metres.
@@ -63,6 +63,18 @@ square arcsecond becomes Jy per square arcsecond in the same way.
 ```python continuation
 flux_jy = conv.mag_to_flux_jy(22.0)
 assert abs(flux_jy - const.AB_ZERO_POINT_JY * 10 ** (-0.4 * 22.0)) < 1e-15
+```
+
+Surface brightness, as the dust in and around a planetary system is quoted, goes
+between AB magnitudes per square arcsecond, power units, photon units and MJy per
+steradian. Everything here is per nanometer. None of it loads JAX.
+
+```python continuation
+radiance_w = conv.ab_mag_per_arcsec2_to_w_per_nm_per_m2_per_sr(22.0, 550.0)
+photons = conv.w_per_nm_per_m2_to_photons_per_nm_per_m2(radiance_w, 550.0)
+mjy_per_sr = conv.w_per_nm_per_m2_per_sr_to_mjy_per_sr(radiance_w, 550.0)
+mag = conv.w_per_nm_per_m2_per_sr_to_ab_mag_per_arcsec2(radiance_w, 550.0)
+assert abs(mag - 22.0) < 1e-12
 ```
 
 ## An epoch is where time offsets start

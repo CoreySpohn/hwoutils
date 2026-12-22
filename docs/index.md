@@ -17,6 +17,7 @@ libraries (yippy, orbix, coronagraphoto, photomancy):
 - **Array centers** -- the zero-indexed geometric center of an array
 - **Map coordinates** -- B-spline interpolation on regular grids
 - **Random draws** -- Poisson counts whose scatter is right for bright light too
+- **Decompositions** -- `eigh`, `eigvalsh`, `svd` and `pinv` of JAX that keep a NaN
 - **Size checks** -- estimate, batch or refuse before a large allocation
 - **Model paths and blocks** -- dotted paths into a model, and the contract of a
   free entry that owns a node of a model and writes it from its own coordinates
