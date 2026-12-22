@@ -50,6 +50,8 @@ GROUPS_LEFT_OUT = 1 << 17
 MISFIT_LEFT_OUT = 1 << 18
 BLUR_LEFT_OUT = 1 << 19
 SUSPECT = 1 << 20
+HIDDEN = 1 << 21
+TOO_FAINT = 1 << 22
 REJECTED = 1 << 24
 
 
@@ -195,6 +197,18 @@ REGISTER = (
         SUSPECT,
         "instrumentarium",
         "the archive flags a pixel without rejecting it",
+    ),
+    Bit(
+        "HIDDEN",
+        HIDDEN,
+        "coronagraphoto",
+        "a planet is not seen in time where it is, and would be where the mask is clear",
+    ),
+    Bit(
+        "TOO_FAINT",
+        TOO_FAINT,
+        "coronagraphoto",
+        "a planet is not seen in time, wherever it is",
     ),
     Bit(
         "REJECTED", REJECTED, "coronagraphoto", "the record itself says that it is bad"
