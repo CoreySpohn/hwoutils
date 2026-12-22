@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
+from hwoutils import linalg
 from hwoutils.precision import require_float64
 
 
@@ -214,8 +215,8 @@ class Quadratic(eqx.Module):
         if rtol is None:
             return self.solve(jnp.eye(self.g.size, dtype=self.g.dtype))
         if self.R is None:
-            return jnp.linalg.pinv(self.H, rtol=rtol, hermitian=True)
-        inverse = jnp.linalg.pinv(self.R, rtol=rtol)
+            return linalg.pinv(self.H, rtol=rtol, hermitian=True)
+        inverse = linalg.pinv(self.R, rtol=rtol)
         return inverse @ inverse.T
 
     def logdet(self):

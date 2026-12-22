@@ -229,6 +229,30 @@ f = generator.poisson(mean)
             ["jax-poisson"] * 4,
         ),
         (
+            "src/example.py",
+            """
+import jax
+import jax.numpy as jnp
+import jax.scipy.linalg as jsl
+from jax import lax
+from jax.numpy.linalg import svd as factor
+from hwoutils import linalg
+a = jnp.linalg.eigh(x)
+b = jax.numpy.linalg.eigvalsh(x)
+c = factor(x)
+d = jsl.eigh(x)
+e = lax.linalg.svd(x)
+f = partial(jnp.linalg.pinv, rtol=0)
+g = linalg.eigh(x), np.linalg.svd(x), jnp.linalg.solve(x, y)
+""",
+            ["jax-linalg"] * 6,
+        ),
+        (
+            "src/hwoutils/linalg.py",
+            "import jax.numpy as jnp\ndecompose = jnp.linalg.eigh\n",
+            [],
+        ),
+        (
             "src/hwoutils/random.py",
             "import jax\ndraw = jax.random.poisson\n",
             [],
