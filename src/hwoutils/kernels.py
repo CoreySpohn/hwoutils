@@ -1,9 +1,10 @@
 """Unit-area reconstruction kernels in sample spacings.
 
 The default backend is JAX. Pass xp=numpy to build static host tables with
-the same polynomials. Stencils leave edge handling to the caller.
+the same formulas. Stencils leave edge handling to the caller.
 """
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
@@ -123,3 +124,73 @@ def not_a_knot_operator(knots: ArrayLike | HostGrid) -> np.ndarray:
     """
     x = HostGrid(knots).values
     return np.ascontiguousarray(CubicSpline(x, np.eye(len(x))).c.transpose(1, 0, 2))
+
+
+def kaiser_sinc(u: ArrayLike, half: int, beta: ArrayLike, *, xp=jnp):
+    """Evaluate a sinc under a Kaiser window, to read band-limited samples.
+
+    A read at ``t`` is the sum of ``kaiser_sinc(t - n) * sample[n]`` over the
+    ``2 * half`` samples nearest to ``t``. For samples of waves of up to ``c`` cycles
+    per sample, ``c < 0.5``, a good shape is ``beta = pi * half * (1 - 2 * c)``. The
+    largest error over all these waves is then 0.4 to 1.2 times ``exp(-beta)``, as a
+    share of a wave's amplitude.
+
+    The weights of one read add to 1 only to that accuracy. Divide them by their sum
+    where an even value has to come out as itself.
+
+    Args:
+        u: Distance from the read to each sample, in sample spacings.
+        half: Samples on each side, a whole number: the sinc is then zero where the
+            window ends. The weight is zero at this distance and beyond.
+        beta: Shape of the window. A larger one has a deeper stopband and needs more
+            samples per wave.
+        xp: Array backend.
+
+    Returns:
+        Dimensionless weights with peak 1, shaped like ``u``.
+    """
+    active = xp.abs(u) < half
+    # A distance outside the window must not reach the root, or its slope is NaN.
+    inside = xp.where(active, 1.0 - (u / half) ** 2, 1.0)
+    beta = xp.asarray(beta, inside.dtype)
+    window = xp.i0(beta * xp.sqrt(inside)) / xp.i0(beta)
+    return xp.where(active, xp.sinc(u) * window, 0.0)
+
+
+@jax.custom_jvp
+def i0_sqrt(inside: ArrayLike, beta: ArrayLike):
+    """Evaluate ``I0(beta * sqrt(inside))``, smooth down to ``inside = 0``.
+
+    It is the numerator of a Kaiser window for ``inside = 1 - (u / half)**2``. The
+    function is a power series in ``inside``, but its derivatives through the root
+    cancel near zero. A kernel that is this window alone, without a sinc that vanishes
+    at its edge, needs them.
+
+    Args:
+        inside: Values of zero or more, of a floating dtype.
+        beta: Shape of the window, of a floating dtype.
+
+    Returns:
+        Values of 1 or more, in the broadcast shape of the arguments.
+    """
+    return jnp.i0(beta * jnp.sqrt(inside))
+
+
+@i0_sqrt.defjvp
+def _i0_sqrt_jvp(primals, tangents):
+    """Differentiate in s = beta**2 * inside / 4 to avoid edge cancellation."""
+    inside, beta = primals
+    d_inside, d_beta = tangents
+    factor = (0.5 * beta) ** 2
+    s = factor * inside
+    # d I0(2 sqrt(s)) / ds = I1(2 sqrt(s)) / sqrt(s). Near zero use
+    # sum s**k / (k! (k+1)!) so the next derivative stays well conditioned.
+    small = s < 0.25
+    x = jnp.where(small, s, 0.0)
+    series = 1.0
+    for k in range(10, 0, -1):
+        series = 1.0 + x * series / (k * (k + 1))
+    root = jnp.sqrt(jnp.where(small, 1.0, s))
+    slope = jnp.where(small, series, jax.scipy.special.i1(2.0 * root) / root)
+    ds = factor * d_inside + 0.5 * beta * inside * d_beta
+    return i0_sqrt(inside, beta), slope * ds
