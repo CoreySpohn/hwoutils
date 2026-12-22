@@ -1,4 +1,4 @@
-"""The register of status bits, and the two kinds of them."""
+"""The status bits, and the two kinds of them."""
 
 import jax
 import numpy as np
@@ -9,7 +9,6 @@ from hwoutils.status import (
     BLUR_LEFT_OUT,
     NONFINITE,
     PIXEL_UNKNOWN,
-    REGISTER,
     as_status,
     is_left_out,
     is_unknown,
@@ -34,22 +33,16 @@ def test_every_bit_has_one_kind_and_words_combine():
     assert is_unknown(NONFINITE) and not is_left_out(NONFINITE)
 
 
-def test_the_register_holds_every_bit_once():
-    """Fails if two reasons share a bit, or a constant is missing from the register.
-
-    The kind of an entry has to be what a read makes of the bit.
-    """
+def test_every_reason_has_a_bit_of_its_own():
+    """Fails if two reasons share a bit, one holds several, or a name is lost."""
     constants = {
         name: value
         for name, value in vars(status).items()
         if name.isupper() and isinstance(value, int) and name != "LEFT_OUT_BITS"
     }
-    assert {bit.name: bit.word for bit in REGISTER} == constants
-    numbers = [bit.number for bit in REGISTER]
-    assert numbers == sorted(set(numbers))
-    for bit in REGISTER:
-        assert bit.word == 1 << bit.number and bit.number < 32
-        assert (bit.kind == "left out") == bool(is_left_out(bit.word))
+    assert sum(constants.values()) == np.bitwise_or.reduce(list(constants.values()))
+    for name, word in constants.items():
+        assert status_names(word) == (name,)
 
 
 def test_words_are_stored_in_32_bits_and_read_as_names():
