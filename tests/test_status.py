@@ -3,7 +3,7 @@
 import jax
 import numpy as np
 
-from hwoutils.status import is_left_out, is_unknown
+from hwoutils.status import NONFINITE, is_left_out, is_unknown
 
 
 def test_every_bit_has_one_kind_and_words_combine():
@@ -20,3 +20,4 @@ def test_every_bit_has_one_kind_and_words_combine():
     np.testing.assert_array_equal(is_left_out(words | 1 << 20), np.full(32, True))
     np.testing.assert_array_equal(is_unknown(words | 1 << 20), ~reported)
     assert not is_unknown(0) and not is_left_out(0)
+    assert is_unknown(NONFINITE) and not is_left_out(NONFINITE)

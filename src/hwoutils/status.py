@@ -9,13 +9,15 @@ There are two kinds of bits:
   included. A read goes on and reports it. Bits 16 to 30 are of this kind.
 
 A reason that nobody has named yet therefore still has a kind. The library that finds a
-reason names its bit.
+reason names its bit. ``NONFINITE`` is here because every library can find it.
 """
 
 import jax.numpy as jnp
 from jax import Array
 from jax.typing import ArrayLike
 
+NONFINITE = 1 << 4
+"""A NaN or infinite value was read. This bit is of the kind unknown."""
 LEFT_OUT_BITS = 0x7FFF0000
 """The bits, 16 to 30, that report something left out and do not stop a read."""
 
