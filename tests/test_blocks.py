@@ -15,7 +15,6 @@ from hwoutils.blocks import (
     block_order,
     check_ties,
     check_writers,
-    resolve_blocks,
 )
 from hwoutils.model_paths import ancestors, assign, join, paths_overlap, resolve
 
@@ -149,16 +148,13 @@ def test_a_read_cycle_is_refused():
 
 
 def test_a_block_defaults_to_no_periods_walls_or_optional_maps():
-    """Fails if a plain block claims a period, wall, unit-cube map or colouring."""
+    """Fails if a plain block claims a period, wall or unit-cube map."""
     block = _orbit()
     assert block.walls == ()
     assert block.periods == (None, None)
     assert block.unit_size is None
-    assert block.has_colouring is False
     with pytest.raises(NotImplementedError, match="no unit-cube map"):
         block.from_unit(jnp.zeros(1), _model())
-    with pytest.raises(NotImplementedError, match="_Block has no Gaussian colouring"):
-        block.coloured({"a": jnp.zeros(()), "b": jnp.zeros(())}, _model())
 
 
 def test_periods_are_static_and_aligned_with_the_coordinate_names():
@@ -322,32 +318,9 @@ class _Gauss(eqx.Module):
     def log_prob(self, value):
         return -0.5 * ((value - self.mean) / self.scale) ** 2
 
-    def coloured(self, u):
-        return self.mean + self.scale * u
-
     def sample(self, key, sample_shape=()):
         shape = (*sample_shape, *self.mean.shape)
-        return self.coloured(jax.random.normal(key, shape))
-
-
-def test_block_can_forward_colouring_to_a_model_dependent_law():
-    """Fails if the block drops the location read from the model."""
-
-    class GaussianBlock(_Block):
-        @property
-        def has_colouring(self):
-            return True
-
-        def coloured(self, u, model):
-            law = _Gauss(resolve(model, self.owns))
-            return {"a": law.coloured(u["a"])}
-
-    block = GaussianBlock("star.mass_Msun", coordinate_names=("a",))
-    assert block.has_colouring is True
-    u = {"a": jnp.asarray(0.5)}
-    model = _model()
-    assert block.coloured(u, model) == {"a": 1.25}
-    assert block.coloured(u, assign(model, block.owns, 2.0)) == {"a": 2.25}
+        return self.mean + self.scale * jax.random.normal(key, shape)
 
 
 class _Leaves(eqx.Module):
@@ -462,14 +435,10 @@ def test_resolved_block_paths(named_parent):
     indexed = "nodes[0].a"
     reader = _Block(second, reads=(first,), writes=(second,))
     writer = _Block(indexed, writes=(first,))
-    entries = resolve_blocks(named_parent, {second: reader, first: writer})
-    assert entries[1].key == first and entries[1].canonical_key == indexed
-    assert entries[0].reads == (first,) and entries[0].canonical_reads == (indexed,)
-    assert block_order(entries) == (first, second)
+    blocks = {second: reader, indexed: writer}
+    assert block_order(blocks, model=named_parent) == (indexed, second)
     with pytest.raises(ValueError, match="two writers"):
-        check_writers(entries, (indexed,))
-    with pytest.raises(ValueError, match="first"):
-        resolve_blocks(named_parent, {first: _Block(first, writes=(second, first))})
+        check_writers(blocks, (first,), model=named_parent)
     cyclic = _Block(first, reads=(second,), writes=(indexed,))
     with pytest.raises(ValueError, match="cycle"):
-        block_order(resolve_blocks(named_parent, {first: cyclic, second: reader}))
+        block_order({first: cyclic, second: reader}, model=named_parent)

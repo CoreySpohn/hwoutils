@@ -81,7 +81,7 @@ class TestConversionsValidation:
         mag = 15.0 * u.ABmag
         astropy_jy = mag.to(u.Jy)
 
-        hwo_jy = hwo_conv.mag_per_arcsec2_to_jy_per_arcsec2(15.0)
+        hwo_jy = hwo_conv.mag_to_flux_jy(15.0)
 
         assert np.isclose(hwo_jy, astropy_jy.value, rtol=1e-12)
 

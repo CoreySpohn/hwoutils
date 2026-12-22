@@ -1,11 +1,10 @@
-"""Degree arithmetic for sky orientations and projected image axes."""
+"""Degree arithmetic for sky orientations."""
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
-from hwoutils.constants import deg2rad
 from hwoutils.precision import promoted_dtype
 
 
@@ -46,28 +45,3 @@ def same_angle_deg(a: ArrayLike, b: ArrayLike, *, atol_deg: ArrayLike):
     """
     match = abs(wrapped_difference_deg(a, b)) <= atol_deg
     return bool(match) if isinstance(match, np.bool_) else match
-
-
-def position_angle_basis(position_angle_deg: ArrayLike) -> jax.Array:
-    """Project east and north onto directed disk and profile axes.
-
-    Args:
-        position_angle_deg: Major-axis position angle east of north in degrees.
-
-    Returns:
-        Dimensionless matrices (..., 2, 2) with rows (sin PA, cos PA) and
-        (-cos PA, sin PA). Detector parity belongs to the caller.
-    """
-    degrees = jnp.asarray(position_angle_deg)
-    quadrant = jnp.rint(degrees / 90.0)
-    angle = (degrees - 90.0 * quadrant) * deg2rad
-    sine, cosine = jnp.sin(angle), jnp.cos(angle)
-    quarter = (quadrant % 4).astype(jnp.int32)
-    odd = quarter % 2 == 1
-    east = jnp.where(odd, cosine, sine)
-    north = jnp.where(odd, sine, cosine)
-    east = jnp.where(quarter < 2, east, -east)
-    north = jnp.where((quarter == 0) | (quarter == 3), north, -north)
-    major = jnp.stack((east, north), axis=-1)
-    minor = jnp.stack((-north, east), axis=-1)
-    return jnp.stack((major, minor), axis=-2)

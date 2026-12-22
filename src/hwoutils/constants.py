@@ -11,8 +11,6 @@ import math
 # Mathematical constants
 # ---------------------------------------------------------------------------
 two_pi = 2 * math.pi
-pi_over_2 = math.pi / 2
-eps = 2.0**-23  # IEEE 754 binary32 machine epsilon
 GAUSSIAN_FWHM_FACTOR = 2 * math.sqrt(2 * math.log(2))  # sigma to FWHM
 
 # ---------------------------------------------------------------------------

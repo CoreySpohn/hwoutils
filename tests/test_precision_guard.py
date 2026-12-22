@@ -193,7 +193,7 @@ c = solve(atol=1e-8)  # precision-ok: PREC-12 tiny but physical
             """
 from jax import numpy as jnp
 from numpy import isclose as near
-from hwoutils.numerics import isclose
+from compare import isclose
 if 1e-5 >= abs(value) > -1e-6:
     result = compare(atol=3e-7, tol=1e-4)
 UNMARKED = 1e-7

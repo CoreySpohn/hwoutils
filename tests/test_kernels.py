@@ -6,7 +6,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 
 from hwoutils import kernels as k
-from hwoutils.testing import assert_precision_closed, ulps
+from hwoutils.testing import ulps
 
 
 def _grid_reference(t):
@@ -60,12 +60,7 @@ def _evaluate(x):
     mass, density = jax.jvp(
         lambda t: tuple(f(t) for f in integrals), (x,), (jnp.ones_like(x),)
     )
-    return (
-        mass,
-        density,
-        (k.hat(x), k.keys_cubic(x), k.cardinal_cubic(x)),
-        (k.hat_stencil(x), k.keys_stencil(x), k.cardinal_cubic_stencil(x)),
-    )
+    return mass, density, k.cardinal_cubic(x), k.cardinal_cubic_stencil(x)
 
 
 def test_kernel_identities(precision):
@@ -77,14 +72,11 @@ def test_kernel_identities(precision):
     x = np.array(
         [-3, -2, -1.7, -1, -0.63, -0.5, 0, 0.3, 0.5, 1, 1.25, 2, 3], dtype=precision
     )
-    if precision == np.float64:
-        assert_precision_closed(_evaluate, x.astype(np.float32))
-    mass, density, weights, stencils = jax.jit(_evaluate)(x)
+    mass, density, weights, (base, taps) = jax.jit(_evaluate)(x)
     tol = float(ulps(12, precision.type(1)))
     u = x.astype(np.float64)
     hat, keys, spline, integral = _grid_reference(u)
     np.testing.assert_allclose(mass, (hat, keys, integral), rtol=0, atol=2 * tol)
-    np.testing.assert_allclose(density, weights, rtol=0, atol=tol)
     np.testing.assert_array_equal(np.asarray(mass)[:, [0, 6, -1]], [[0, 0.5, 1]] * 3)
     assert mass[1][2] < 0
     # Transcribed from the prescription convolution and unit-peak mask.
@@ -96,29 +88,20 @@ def test_kernel_identities(precision):
     d = np.minimum(d, 2)
     peak = np.where(d <= 1, 1 + 0.75 * d**2 * (d - 2), 0.25 * (2 - d) ** 3)
     expected = (np.maximum(1 - d, 0), k0 - 0.5 * k1, spline)
-    np.testing.assert_allclose(weights, expected, rtol=0, atol=tol)
-    np.testing.assert_allclose(1.5 * np.asarray(weights[2]), peak, rtol=0, atol=tol)
-    # Fractional taps copied from the image sampler and disk/stop basis.
+    np.testing.assert_allclose(density, expected, rtol=0, atol=tol)
+    np.testing.assert_allclose(weights, spline, rtol=0, atol=tol)
+    np.testing.assert_allclose(1.5 * np.asarray(weights), peak, rtol=0, atol=tol)
+    # Fractional taps copied from the disk/stop basis.
     t = u - np.floor(u)
-    tap_refs = (
-        (1 - t, t),
-        (
-            -0.5 * t + t * t - 0.5 * t**3,
-            1 - 2.5 * t**2 + 1.5 * t**3,
-            0.5 * t + 2 * t**2 - 1.5 * t**3,
-            -0.5 * t**2 + 0.5 * t**3,
-        ),
-        (
-            (1 - t) ** 3 / 6,
-            (3 * t**3 - 6 * t**2 + 4) / 6,
-            (-3 * t**3 + 3 * t**2 + 3 * t + 1) / 6,
-            t**3 / 6,
-        ),
+    reference = (
+        (1 - t) ** 3 / 6,
+        (3 * t**3 - 6 * t**2 + 4) / 6,
+        (-3 * t**3 + 3 * t**2 + 3 * t + 1) / 6,
+        t**3 / 6,
     )
-    for (base, taps), ref in zip(stencils, tap_refs, strict=True):
-        np.testing.assert_array_equal(base, np.floor(u))
-        np.testing.assert_allclose(taps, np.stack(ref, axis=-1), rtol=0, atol=tol)
-        np.testing.assert_allclose(np.asarray(taps).sum(-1), 1, rtol=0, atol=tol)
+    np.testing.assert_array_equal(base, np.floor(u))
+    np.testing.assert_allclose(taps, np.stack(reference, axis=-1), rtol=0, atol=tol)
+    np.testing.assert_allclose(np.asarray(taps).sum(-1), 1, rtol=0, atol=tol)
     # The drawing reader uses a clipped form on the host.
     s = np.clip(u, -1, 1)
     drawing = np.where(s < 0, (s + 1) ** 2 / 2, 0.5 + s - s**2 / 2)

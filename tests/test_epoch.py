@@ -378,7 +378,6 @@ def test_elapsed_seconds_float64_paths_agree(precision):
         assert np.all(np.abs(result - expected) <= ulps(1, expected))
 
 
-@pytest.mark.float32_only
 def test_elapsed_seconds_float64_trace_requires_x64():
     """Fails if a float64 traced request runs with x64 unavailable.
 
@@ -387,7 +386,10 @@ def test_elapsed_seconds_float64_trace_requires_x64():
     with jax.enable_x64():
         time = jnp.asarray(_clock_times())
     convert = partial(elapsed_seconds, origin_d=_CLOCK_ORIGIN_D)
-    with pytest.raises(PrecisionError, match=r"pass elapsed_seconds.*Enable x64"):
+    with (
+        jax.enable_x64(False),
+        pytest.raises(PrecisionError, match=r"pass elapsed_seconds.*Enable x64"),
+    ):
         jax.jit(convert).lower(time)
 
 
@@ -435,8 +437,6 @@ def test_dates_count_real_seconds_between_scales():
         read_date("2023-11-04T03:12:00.125Z"),
         read_date("2023-11-04T03:12:00.125", scale="utc"),
         read_date(Time("2023-11-04T03:12:00.125", scale="utc")),
-        # A 64-bit MJD of today has steps of 0.6 microseconds.
-        read_date(mjd=60252 + 11520.125 / 86400, scale="utc"),
         read_date("2023-11-04T03:12:37.125", scale="tai"),
     ):
         np.testing.assert_allclose(
@@ -455,9 +455,6 @@ def test_a_date_that_leaves_a_guess_is_refused():
         ("2023-11-04T03:12:00+02:00", "utc", "cannot read"),
         ("2045-01-01T00:00:00Z", None, "leap seconds that nobody knows"),
         ("2023-11-04T03:12:00", None, "which time scale"),
-        (None, "utc", "either a date or mjd"),
     ):
         with pytest.raises(ValueError, match=words):
             read_date(date, scale=scale)
-    with pytest.raises(ValueError, match="which time scale"):
-        read_date(mjd=60252.0)

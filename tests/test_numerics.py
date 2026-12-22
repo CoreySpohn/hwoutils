@@ -1,6 +1,5 @@
 """Roundoff bounds and precision-independent layout decisions."""
 
-import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -28,22 +27,16 @@ def test_roundoff_depth_and_spacing(precision):
 
 
 def test_comparison_slack():
-    """Fails if inclusive endpoints, their roundoff slack, or a zero scale is lost."""
+    """Fails if inclusive endpoints or their roundoff slack are lost."""
     ref = jnp.asarray(1.0)
     unit = np.finfo(ref.dtype).eps
     offsets = jnp.asarray([0, 4, 8]) * unit
-    np.testing.assert_array_equal(numerics.isclose(1 + offsets, ref), [1, 1, 0])
-    with pytest.raises(ValueError, match="scale"):
-        numerics.isclose(ref, 0)
-    near_zero = jax.jit(lambda x: numerics.isclose(x, 0, scale=ref))
-    np.testing.assert_array_equal(near_zero(offsets), [1, 1, 0])
     bounded = jax.jit(numerics.within)
     for sign in (-1, 1):
         np.testing.assert_array_equal(
             bounded(sign * (1 + offsets), -ref, ref), [1, 1, 0]
         )
     wide = np.float64(1 + 3 * np.finfo(np.float32).eps)
-    assert numerics.isclose(wide, np.float32(1))
     assert numerics.within(wide, np.float32(0), np.float64(1))
 
 
@@ -60,14 +53,6 @@ def test_host_structure():
     assert numerics.is_uniform(axis) is True
     axis[10] += 32 * step
     assert numerics.is_uniform(axis) is False
-
-
-def test_traced_comparison_requires_scale_at_zero():
-    """A zero in a runtime operand triggers the scale diagnostic."""
-    compare = eqx.filter_jit(numerics.isclose)
-    assert compare(jnp.float32(1), jnp.float32(1))
-    with pytest.raises(eqx.EquinoxRuntimeError, match="Supply scale"):
-        compare(jnp.float32(1), jnp.float32(0)).block_until_ready()
 
 
 def test_within_unbounded_and_inverted_intervals():

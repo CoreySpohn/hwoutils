@@ -173,17 +173,13 @@ def _refuse_guesses(what):
         ) from error
 
 
-def read_date(
-    date: Any = None, *, mjd: float | None = None, scale: str | None = None
-) -> Epoch:
+def read_date(date: Any, *, scale: str | None = None) -> Epoch:
     """Return the instant of a date, on a stated time scale.
 
     Args:
         date: ISO 8601 such as ``"2023-11-04T03:12:00.125Z"``, where Z says UTC, or
             without the Z if ``scale`` is given. An ``astropy.time.Time`` or an
             ``Epoch`` states its scale itself.
-        mjd: Modified Julian date, in place of ``date``. A 64-bit one is rounded to
-            about a microsecond.
         scale: Time scale: ``"utc"``, ``"tai"``, ``"tt"``, ``"tdb"`` or ``"tcb"``.
 
     Returns:
@@ -191,8 +187,6 @@ def read_date(
     """
     from astropy.time import Time
 
-    if (date is None) == (mjd is None):
-        raise ValueError("give either a date or mjd=")
     stated = getattr(date, "scale", None)
     if isinstance(date, str) and date.endswith("Z"):
         date, stated = date[:-1], "utc"
@@ -201,16 +195,13 @@ def read_date(
     scale = stated or scale
     if scale is None:
         raise ValueError(
-            f"say on which time scale {mjd if date is None else date} is, for example "
+            f"say on which time scale {date} is, for example "
             'with scale="utc"; UTC and TDB differ by more than a minute'
         )
     if hasattr(date, "jd1"):
         return Epoch(date.jd1, date.jd2, scale)
-    with _refuse_guesses(f"{mjd if date is None else date!r} on the scale {scale!r}"):
-        if date is None:
-            instant = Time(mjd, format="mjd", scale=scale)
-        else:
-            instant = Time(date, scale=scale)
+    with _refuse_guesses(f"{date!r} on the scale {scale!r}"):
+        instant = Time(date, scale=scale)
         return Epoch(instant.jd1, instant.jd2, scale)
 
 

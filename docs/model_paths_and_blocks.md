@@ -18,13 +18,7 @@ Keys chain from left to right, as in `groups[inner][2]`.
 import equinox as eqx
 import jax
 from hwoutils.leaves import as_float_leaf
-from hwoutils.model_paths import (
-    assign_many,
-    canonical_path,
-    display_path,
-    resolve,
-    scale_at,
-)
+from hwoutils.model_paths import assign_many, canonical_path, resolve
 
 
 class Shift(eqx.Module):
@@ -50,11 +44,8 @@ optics = OpticalPath(
 path = "stages[mask].op.shift"
 assert float(resolve(optics, path)) == 2.0
 assert canonical_path(optics, path) == "stages[1].op.shift"
-assert display_path(optics, "stages[01].op.shift") == path
 
-scaled = scale_at(optics, path, 2.0)
-assert float(resolve(scaled, path)) == 4.0
-changed = assign_many(scaled, {"stages[0].op.shift": 5.0, path: 6.0}, convert=True)
+changed = assign_many(optics, {"stages[0].op.shift": 5.0, path: 6.0}, convert=True)
 assert float(resolve(changed, "stages[entrance].op.shift")) == 5.0
 assert float(resolve(changed, path)) == 6.0
 
@@ -69,11 +60,8 @@ else:
 | Function | Use |
 |---|---|
 | `canonical_path` | Resolve names and numeric aliases to plain indices before comparing paths. |
-| `display_path` | Show unique names where the model can resolve them. |
 | `assign` | Replace one node, with optional field conversion. Use `None` to clear an optional slot. |
 | `assign_many` | Replace disjoint nodes together using the original model for all lookups. |
-| `apply_at` | Read a node, call a function with it, and assign the result. |
-| `scale_at` | Multiply an inexact JAX array leaf while keeping its precision. |
 
 A model is an Equinox module, often nested. Here a star and a tuple of planets stand in for
 the scene of a real fit.

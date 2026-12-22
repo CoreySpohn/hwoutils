@@ -27,7 +27,7 @@ they hold, and each name states its unit in its form:
 
 | Group | Names |
 | --- | --- |
-| Mathematical | `two_pi`, `pi_over_2`, `eps`, `GAUSSIAN_FWHM_FACTOR` |
+| Mathematical | `two_pi`, `GAUSSIAN_FWHM_FACTOR` |
 | Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `G`, `Jy` |
 | Photometric zero points | `AB_ZERO_POINT_JY`, `JOHNSON_V_VEGA_ZERO_POINT_JY` |
 | Length | `nm2m`, `m2nm`, `um2m`, `m2um`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m` |
@@ -56,12 +56,12 @@ print(f"{separation_lod:.2f} lambda/D, {separation_arcsec:.2f} arcsec")
 assert abs(separation_arcsec - 0.1) < 1e-6
 ```
 
-Surface brightness in magnitudes per square arcsecond becomes Jy per square
-arcsecond through the AB zero point, so the conversion and the constant cannot
-disagree.
+An AB magnitude becomes a flux density in Jy through the AB zero point, so the
+conversion and the constant cannot disagree. A surface brightness in magnitudes per
+square arcsecond becomes Jy per square arcsecond in the same way.
 
 ```python continuation
-flux_jy = conv.mag_per_arcsec2_to_jy_per_arcsec2(22.0)
+flux_jy = conv.mag_to_flux_jy(22.0)
 assert abs(flux_jy - const.AB_ZERO_POINT_JY * 10 ** (-0.4 * 22.0)) < 1e-15
 ```
 

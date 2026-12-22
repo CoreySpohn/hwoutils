@@ -6,7 +6,7 @@ The empty path ``""`` names the model itself. Needs the ``hwoutils[jax]`` extra.
 """
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import fields, is_dataclass
 from itertools import combinations
 from typing import Any
@@ -16,11 +16,9 @@ import jax
 import jax.numpy as jnp
 
 from hwoutils.leaves import canonical as canonical_tree
-from hwoutils.precision import like, require_float64
 
 _NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"
 _KEY_PATTERN = rf"(?:\d+|{_NAME_PATTERN})"
-_NAME = re.compile(_NAME_PATTERN)
 _STEP = re.compile(rf"([A-Za-z_]\w*)((?:\[{_KEY_PATTERN}\])*)")
 _INDEX = re.compile(rf"\[{_KEY_PATTERN}\]")
 
@@ -86,27 +84,6 @@ def resolve(model, path: str) -> Any:
     return model
 
 
-def _display_key(sequence, value, index: int) -> str:
-    name = getattr(value, "name", None)
-    if isinstance(name, str) and _NAME.fullmatch(name):
-        names = (getattr(item, "name", None) for item in sequence)
-        if sum(isinstance(other, str) and other == name for other in names) == 1:
-            return name
-    return str(index)
-
-
-def _path_spelling(model, path: str, *, display: bool) -> str:
-    spelling = ""
-    for segment in _segments(path):
-        parent = model
-        model, index = _follow(parent, segment, path)
-        if index is not None:
-            key = _display_key(parent, model, index) if display else str(index)
-            segment = f"[{key}]"
-        spelling = join(spelling, segment)
-    return spelling
-
-
 def canonical_path(model, path: str) -> str:
     """Resolve a path and spell every key as a plain decimal index.
 
@@ -117,20 +94,11 @@ def canonical_path(model, path: str) -> str:
     Returns:
         The path with name keys and numeric aliases normalized.
     """
-    return _path_spelling(model, path, display=False)
-
-
-def display_path(model, path: str) -> str:
-    """Spell each key with its element's name when that name is addressable.
-
-    Args:
-        model: The pytree that gives the path meaning.
-        path: Dotted attribute path, as for :func:`resolve`.
-
-    Returns:
-        The equivalent path with unique valid names where available.
-    """
-    return _path_spelling(model, path, display=True)
+    spelling = ""
+    for segment in _segments(path):
+        model, index = _follow(model, segment, path)
+        spelling = join(spelling, segment if index is None else f"[{index}]")
+    return spelling
 
 
 def _converted(model, path: str, value):
@@ -273,47 +241,6 @@ def apply_writes(
         for _, path, value in entries
     )
     return _replace_entries(model, entries, replacements)
-
-
-def apply_at(model, path: str, fn: Callable[[Any], Any]):
-    """Apply a function to a node and replace it with the result.
-
-    Args:
-        model: The pytree to update.
-        path: Dotted attribute path, as for :func:`resolve`.
-        fn: Function from the original node to its replacement.
-
-    Returns:
-        The updated model.
-    """
-    return assign(model, path, fn(resolve(model, path)))
-
-
-def scale_at(model, path: str, factor):
-    """Scale an inexact JAX leaf at its existing precision.
-
-    Args:
-        model: The pytree to update.
-        path: Dotted attribute path naming the array.
-        factor: Multiplier, which may be traced. A real leaf needs a real factor.
-
-    Returns:
-        The updated model with a strong array at the selected path.
-
-    Raises:
-        TypeError: If the target is not an inexact JAX array, or the factor is
-            complex and the target is real.
-    """
-    leaf = resolve(model, path)
-    if not isinstance(leaf, jax.Array) or not jnp.issubdtype(leaf.dtype, jnp.inexact):
-        raise TypeError(f"model path {path!r} must select an inexact JAX array")
-    if jnp.iscomplexobj(factor) and not jnp.iscomplexobj(leaf):
-        raise TypeError(f"model path {path!r} needs a real scale factor")
-    if leaf.weak_type:
-        if jax.dtypes.canonicalize_dtype(leaf.dtype) != leaf.dtype:
-            require_float64("scale_at")
-        leaf = jnp.asarray(leaf, dtype=leaf.dtype)
-    return assign(model, path, leaf * like(factor, leaf))
 
 
 def paths_overlap(a: str, b: str) -> bool:

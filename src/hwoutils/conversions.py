@@ -1,7 +1,7 @@
 """Unit conversion functions using centralized constants.
 
 Arithmetic functions accept Python scalars, NumPy arrays and JAX arrays.
-Only logarithmic and calendar functions load JAX, on first call. Functions
+Only logarithmic functions load JAX, on first call. Functions
 are not JIT-compiled so JAX can fuse them into larger computation graphs.
 """
 
@@ -142,18 +142,6 @@ def delta_mag_to_contrast(delta_mag):
     return 10.0 ** (-0.4 * delta_mag)
 
 
-def mag_per_arcsec2_to_jy_per_arcsec2(mag_per_arcsec2):
-    """Convert surface brightness from mag/arcsec^2 to Jy/arcsec^2 (AB).
-
-    Args:
-        mag_per_arcsec2: Surface brightness in magnitudes per arcsec^2.
-
-    Returns:
-        Surface brightness in Jy/arcsec^2.
-    """
-    return mag_to_flux_jy(mag_per_arcsec2)
-
-
 def mjy_per_sr_to_jy(surface_brightness, solid_angle_sr):
     """Flux density in Jy of a uniform MJy/sr surface brightness over a solid angle.
 
@@ -289,19 +277,6 @@ def angular_diameter_arcsec(radius_m, distance_pc):
     return rad_to_arcsec(2.0 * radius_m / (distance_pc * const.pc2m))
 
 
-def angular_diameter_mas(radius_m, distance_pc):
-    """Small-angle diameter 2 R / d in mas, for radius [m], distance [pc].
-
-    Args:
-        radius_m: Physical radius [m], zero or positive.
-        distance_pc: Distance [pc], positive.
-
-    Returns:
-        Angular diameter [mas].
-    """
-    return arcsec_to_mas(angular_diameter_arcsec(radius_m, distance_pc))
-
-
 def arcsec_to_lambda_d(angle_arcsec, wavelength_nm, diameter_m):
     """Convert angular separation to lambda/D units.
 
@@ -423,46 +398,6 @@ def days_to_years(time_days):
         Duration [yr], Julian years of 365.25 d.
     """
     return time_days / 365.25
-
-
-def is_leap_year(year):
-    """Determine if a year is a leap year.
-
-    Args:
-        year: The year to check.
-
-    Returns:
-        True if the year is a leap year.
-    """
-    return (year % 4 == 0) & ((year % 100 != 0) | (year % 400 == 0))
-
-
-def gregorian_to_jd(year, month, day):
-    """Convert a Gregorian date to a Julian day.
-
-    Args:
-        year: The year.
-        month: The month.
-        day: The day.
-
-    Returns:
-        The Julian day.
-    """
-    import jax.numpy as jnp
-
-    a = jnp.floor((14 - month) / 12)
-    y = year + 4800 - a
-    m = month + 12 * a - 3
-    jdn = (
-        day
-        + jnp.floor((153 * m + 2) / 5)
-        + 365 * y
-        + jnp.floor(y / 4)
-        - jnp.floor(y / 100)
-        + jnp.floor(y / 400)
-        - 32045
-    )
-    return jdn - 0.5
 
 
 # ---------------------------------------------------------------------------

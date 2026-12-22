@@ -13,7 +13,7 @@ from hwoutils import conversions as conv
     reason="Photometry and angular diameter references at rtol=3e-15"
 )
 def test_photometric_ratios_diameters_and_literature_zero_point():
-    """Fails for a magnitude sign, radius/diameter or mas/arcsec error.
+    """Fails for a magnitude sign, or radius/diameter error.
 
     Five magnitudes is a factor 100 by definition; 2 AU at 1 pc is 2 arcsec.
     rtol=3e-15 covers float64 constants and logarithms. Table A2 of Bessell,
@@ -35,12 +35,6 @@ def test_photometric_ratios_diameters_and_literature_zero_point():
     expected = np.array([[0, 2, 4], [0, 0.2, 0.4]])
     np.testing.assert_allclose(
         conv.angular_diameter_arcsec(radius, distance), expected, rtol=3e-15, atol=0
-    )
-    np.testing.assert_allclose(
-        jax.jit(conv.angular_diameter_mas)(radius, distance),
-        expected * const.arcsec2mas,
-        rtol=3e-15,
-        atol=0,
     )
     from_cgs_jy = 3.636e-20 / (const.J2erg * const.cm22m2) / const.Jy
     np.testing.assert_allclose(

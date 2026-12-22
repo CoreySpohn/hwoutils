@@ -12,19 +12,6 @@ from scipy.interpolate import CubicSpline
 from hwoutils.leaves import HostGrid
 
 
-def hat(u: ArrayLike, *, xp=jnp):
-    """Evaluate the centered linear basis used by lattice and grid readers.
-
-    Args:
-        u: Signed distance in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Dimensionless tent weights with support [-1, 1].
-    """
-    return xp.maximum(1.0 - xp.abs(u), 0.0)
-
-
 def hat_primitive(u: ArrayLike, *, xp=jnp):
     """Integrate the grid and lattice hat from negative infinity.
 
@@ -37,20 +24,6 @@ def hat_primitive(u: ArrayLike, *, xp=jnp):
     """
     t = xp.clip(u, -1, 1)
     return xp.where(t < 0, (1 + t) ** 2 / 2, 1 - (1 - t) ** 2 / 2)
-
-
-def keys_cubic(u: ArrayLike, *, xp=jnp):
-    """Evaluate the interpolating cubic used in prescription map reads.
-
-    Args:
-        u: Signed distance in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Dimensionless Keys weights at tension -0.5, including negative lobes.
-    """
-    d = xp.minimum(xp.abs(u), 2.0)
-    return xp.where(d < 1, 1 + d**2 * (1.5 * d - 2.5), (1 - d) * (2 - d) ** 2 / 2)
 
 
 def keys_primitive(u: ArrayLike, *, xp=jnp):
@@ -104,21 +77,6 @@ def cardinal_cubic_primitive(u: ArrayLike, *, xp=jnp):
     return xp.where(d < 1, inner, xp.where(t < 0, tail, 1 - tail))
 
 
-def hat_stencil(u: ArrayLike, *, xp=jnp):
-    """Build the two-tap linear image sampling stencil.
-
-    Args:
-        u: Coordinate in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Integer floor and unit-sum weights on offsets (0, 1), taps last.
-    """
-    base = xp.floor(u)
-    t = u - base
-    return base.astype(np.int32), xp.stack((1 - t, t), axis=-1)
-
-
 def _keys_taps(t):
     """Keep the image sampler's evaluation order for fractional offsets."""
     t2 = t * t
@@ -129,20 +87,6 @@ def _keys_taps(t):
         0.5 * t + 2.0 * t2 - 1.5 * t3,
         -0.5 * t2 + 0.5 * t3,
     )
-
-
-def keys_stencil(u: ArrayLike, *, xp=jnp):
-    """Build the four-tap Keys image sampling stencil at tension -0.5.
-
-    Args:
-        u: Coordinate in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Integer floor and unit-sum weights on (-1, 0, 1, 2), taps last.
-    """
-    base = xp.floor(u)
-    return base.astype(np.int32), xp.stack(_keys_taps(u - base), axis=-1)
 
 
 def cardinal_cubic_stencil(u: ArrayLike, *, xp=jnp):

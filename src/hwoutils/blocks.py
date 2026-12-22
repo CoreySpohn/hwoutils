@@ -70,10 +70,6 @@ class AbstractBlock(eqx.Module):
     cube coordinates and :meth:`from_unit` the map. A block without one keeps the
     defaults, ``unit_size`` of ``None`` and a refusing ``from_unit``.
 
-    A block with a Gaussian density may also offer :meth:`coloured`, an affine map
-    from standard normal coordinates to the coordinates of :meth:`log_prob`.
-    A host can check :attr:`has_colouring` before using the map.
-
     Attributes:
         owns: Path of the owned node; the key of the block's entry in a fit.
         reads: Model paths read besides the owned node.
@@ -113,11 +109,6 @@ class AbstractBlock(eqx.Module):
         The number of unit-cube coordinates :meth:`from_unit` consumes.
         """
         return None
-
-    @property
-    def has_colouring(self) -> bool:
-        """Whether the block supplies :meth:`coloured`. False by default."""
-        return False
 
     @abstractmethod
     def forward(self, x: dict[str, ArrayLike], model) -> dict[str, object]:
@@ -196,28 +187,6 @@ class AbstractBlock(eqx.Module):
         """
         raise NotImplementedError(f"{type(self).__name__} has no unit-cube map")
 
-    def coloured(self, u: dict[str, ArrayLike], model) -> dict[str, Array]:
-        """Map standard normal coordinates to the block's Gaussian prior.
-
-        The map is ``mean + L @ u`` in flattened coordinates, where ``L @ L.T``
-        is the prior covariance. Blocks that provide it also set
-        :attr:`has_colouring` to true.
-
-        Args:
-            u: Standard normal coordinates, one array per name in
-                ``coordinate_names`` with the shape of the corresponding coordinate.
-            model: The model whose paths the block reads.
-
-        Returns:
-            A mapping with the same names and shapes as ``u``.
-
-        Raises:
-            NotImplementedError: The block has no Gaussian colouring map.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} has no Gaussian colouring map"
-        )
-
     @abstractmethod
     def same_layout(self, other) -> bool:
         """Whether ``other`` is equal to this block in everything but the law.
@@ -250,85 +219,13 @@ class AbstractBlock(eqx.Module):
         """
 
 
-class ResolvedBlock(eqx.Module):
-    """Declared block paths paired with their indexed spellings.
-
-    Attributes:
-        key: Original mapping key.
-        owns: Original owner path.
-        reads: Original input paths.
-        writes: Original write scopes.
-        canonical_key: Indexed key.
-        canonical_owns: Indexed owner.
-        canonical_reads: Indexed inputs in declaration order.
-        canonical_writes: Indexed scopes in declaration order.
-    """
-
-    key: str = eqx.field(static=True)
-    owns: str = eqx.field(static=True)
-    reads: tuple[str, ...] = eqx.field(static=True)
-    writes: tuple[str, ...] = eqx.field(static=True)
-    canonical_key: str = eqx.field(static=True)
-    canonical_owns: str = eqx.field(static=True)
-    canonical_reads: tuple[str, ...] = eqx.field(static=True)
-    canonical_writes: tuple[str, ...] = eqx.field(static=True)
-
-
-def _block_paths(model, blocks):
-    if isinstance(blocks, tuple):
-        return blocks
-
-    def indexed(path):
-        return canonical_path(model, path) if model is not None else path
-
-    entries = []
-    for key, block in blocks.items():
-        owns, reads, writes = block.owns, tuple(block.reads), tuple(block.writes)
-        entries.append(
-            ResolvedBlock(
-                key,
-                owns,
-                reads,
-                writes,
-                indexed(key),
-                indexed(owns),
-                tuple(map(indexed, reads)),
-                tuple(map(indexed, writes)),
-            )
-        )
-    return tuple(entries)
-
-
-def resolve_blocks(
-    model, blocks: Mapping[str, AbstractBlock]
-) -> tuple[ResolvedBlock, ...]:
-    """Resolve fit declarations once for writer checks and dependency ordering.
-
-    Args:
-        model: Unmodified model against which to resolve sequence aliases.
-        blocks: Mapping from owner paths to blocks. Paths are unitless.
-
-    Returns:
-        Immutable path snapshots in mapping order, with no stored model.
-
-    Raises:
-        ValueError: If a key or first write does not name the owned node,
-            or two declarations alias the same write.
-    """
-    entries = _block_paths(model, blocks)
-    for entry in entries:
-        if entry.canonical_key != entry.canonical_owns:
-            raise ValueError(f"block {entry.key!r} must own its key")
-        if entry.canonical_writes[:1] != (entry.canonical_owns,):
-            raise ValueError(f"block {entry.key!r} must write its owner first")
-        if len(set(entry.canonical_writes)) != len(entry.writes):
-            raise ValueError(f"block {entry.key!r} declares aliased writes")
-    check_writers(entries)
-    return entries
+def _indexed(model, path: str) -> str:
+    """Spell a path with indices, or leave it as it is without a model."""
+    return path if model is None else canonical_path(model, path)
 
 
 def check_writers(
-    blocks: Mapping[str, AbstractBlock] | tuple[ResolvedBlock, ...],
+    blocks: Mapping[str, AbstractBlock],
     leaf_paths: Iterable[str] = (),
     *,
     model=None,
@@ -339,9 +236,8 @@ def check_writers(
     free leaf laws.
 
     Args:
-        blocks: Mapping from block key to block or resolved snapshots.
-        leaf_paths: Free leaf paths. Use indexed paths with snapshots unless
-            also passing the model for alias resolution.
+        blocks: Mapping from block key to block.
+        leaf_paths: Free leaf paths.
         model: Optional model used to resolve aliases before comparing paths.
 
     Raises:
@@ -349,25 +245,17 @@ def check_writers(
             owned path, two blocks write overlapping paths, or a leaf law overlaps a
             path a block writes.
     """
-    leaves = tuple(
-        (path, canonical_path(model, path) if model is not None else path)
-        for path in leaf_paths
-    )
     writers: list[tuple[str, str, str]] = []
-    for entry in _block_paths(model, blocks):
-        if entry.canonical_key != entry.canonical_owns:
+    for key, block in blocks.items():
+        if _indexed(model, key) != _indexed(model, block.owns):
             raise ValueError(
-                f"block entry {entry.key!r} must be keyed by the path it owns, "
-                f"{entry.owns!r}"
+                f"block entry {key!r} must be keyed by the path it owns, {block.owns!r}"
             )
         writers.extend(
-            (path, canonical, f"block {entry.key!r}")
-            for path, canonical in zip(
-                entry.writes, entry.canonical_writes, strict=True
-            )
+            (path, _indexed(model, path), f"block {key!r}") for path in block.writes
         )
     writers.extend(
-        (path, canonical, f"free leaf {path!r}") for path, canonical in leaves
+        (path, _indexed(model, path), f"free leaf {path!r}") for path in leaf_paths
     )
     for i, (path, a, who_a) in enumerate(writers):
         for _, b, who_b in writers[i + 1 :]:
@@ -375,15 +263,13 @@ def check_writers(
                 raise ValueError(f"path {path!r} has two writers: {who_a} and {who_b}")
 
 
-def block_order(
-    blocks: Mapping[str, AbstractBlock] | tuple[ResolvedBlock, ...], *, model=None
-) -> tuple[str, ...]:
+def block_order(blocks: Mapping[str, AbstractBlock], *, model=None) -> tuple[str, ...]:
     """Keys ordered so each block runs after the blocks that write what it reads.
 
     The order is stable (ties keep the mapping's order).
 
     Args:
-        blocks: Mapping from block key to block or resolved snapshots.
+        blocks: Mapping from block key to block.
         model: Optional model used to resolve aliases before comparing paths.
 
     Returns:
@@ -393,17 +279,15 @@ def block_order(
     Raises:
         ValueError: If the blocks read each other's writes in a cycle.
     """
-    entries = _block_paths(model, blocks)
-    keys = [entry.key for entry in entries]
-    writes = {entry.key: entry.canonical_writes for entry in entries}
-    reads = {entry.key: entry.canonical_reads for entry in entries}
+    writes = {k: [_indexed(model, p) for p in b.writes] for k, b in blocks.items()}
+    reads = {k: [_indexed(model, p) for p in b.reads] for k, b in blocks.items()}
     after = {
         k: {
             j
-            for j in keys
+            for j in writes
             if j != k and any(paths_overlap(w, r) for w in writes[j] for r in reads[k])
         }
-        for k in keys
+        for k in writes
     }
     order: list[str] = []
     while after:

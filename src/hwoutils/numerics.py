@@ -2,12 +2,10 @@
 
 from typing import overload
 
-import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from hwoutils.leaves import is_traced
 from hwoutils.precision import float_dtype, precision_of, require_float64
 
 COARSEST = np.float32
@@ -111,37 +109,6 @@ def sum_roundoff(scale, n_terms, *, dtype=None):
     bits = jnp.iinfo(count.dtype).bits
     depth = bits - jax.lax.clz(jnp.maximum(count, 1) - 1)
     return roundoff(scale, n_ops=depth, dtype=dtype)
-
-
-def isclose(a, b, *, ulps=4, scale=None):
-    """Compare two values relative to their magnitudes and an optional scale.
-
-    Args:
-        a: Measured value.
-        b: Expected value, broadcast against a.
-        ulps: Number of machine epsilons allowed at the comparison scale.
-        scale: Nonnegative reference magnitude. Supply it when b can be zero.
-
-    Returns:
-        Elementwise comparison at the coarser input precision.
-
-    Raises:
-        ValueError: If a concrete expected value is zero and scale is omitted.
-    """
-    a, b = jnp.asarray(a), jnp.asarray(b)
-    magnitude = jnp.maximum(jnp.abs(a), jnp.abs(b))
-    if scale is None:
-        message = "Supply scale when the expected value can be zero."
-        if is_traced(b):
-            b = eqx.error_if(b, jnp.any(b == 0), message)
-        elif np.any(np.asarray(b) == 0):
-            raise ValueError(message)
-        dtype = _working_dtype(a, b)
-    else:
-        dtype = _working_dtype(a, b, scale)
-        magnitude = jnp.maximum(magnitude, jnp.asarray(scale))
-    slack = ulps * eps(dtype) * magnitude
-    return (a == b) | (jnp.isfinite(magnitude) & (jnp.abs(a - b) <= slack))
 
 
 def within(x, low, high, *, ulps=4):

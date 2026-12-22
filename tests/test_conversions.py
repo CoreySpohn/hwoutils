@@ -104,7 +104,7 @@ class TestFluxConversions:
 
     def test_mag_to_jy_conversion(self):
         """Verify AB magnitude to Jy conversion: 0 mag = 3631 Jy."""
-        flux_jy = conv.mag_per_arcsec2_to_jy_per_arcsec2(0.0)
+        flux_jy = conv.mag_to_flux_jy(0.0)
         assert jnp.isclose(flux_jy, 3631.0, rtol=1e-3)
 
     def test_jy_to_photons_consistency(self):

@@ -11,16 +11,12 @@ import pytest
 from hwoutils.leaves import as_float_leaf
 from hwoutils.model_paths import (
     ancestors,
-    apply_at,
     apply_writes,
     assign,
     assign_many,
     canonical_path,
-    display_path,
     resolve,
-    scale_at,
 )
-from hwoutils.testing import ulps
 
 
 class _Planet(eqx.Module):
@@ -178,23 +174,6 @@ def test_canonical_path_normalizes_aliases_with_traced_leaves(named_model):
     assert resolve_canonical(named_model) == named_model.groups[1][2].op.shift
 
 
-def test_display_path_round_trips_all_fixture_leaves(named_model):
-    """Fails if display paths use an invalid or ambiguous name.
-
-    Truth: exact canonical-display round trip for each leaf.
-    """
-    for keys, _ in jax.tree_util.tree_leaves_with_path(named_model):
-        path = jax.tree_util.keystr(keys).removeprefix(".")
-        displayed = display_path(named_model, path)
-        assert canonical_path(named_model, displayed) == canonical_path(
-            named_model, path
-        )
-    assert display_path(named_model, "stages[01].op.shift") == "stages[mask].op.shift"
-    for index in range(len(named_model.invalid_names)):
-        path = f"invalid_names[{index}].op.shift"
-        assert display_path(named_model, path) == path
-
-
 def test_assign_preserves_raw_values_and_applies_an_opt_in_field_converter(
     named_model, precision
 ):
@@ -210,8 +189,6 @@ def test_assign_preserves_raw_values_and_applies_an_opt_in_field_converter(
     assert converted.dtype == precision and not converted.weak_type and converted == 5.0
     replaced = assign(named_model, "stages[mask]", 5.0, convert=True)
     assert type(replaced.stages[1]) is float and replaced.stages[1] == 5.0
-    applied = apply_at(named_model, path, lambda value: float(value) * 2)
-    assert type(resolve(applied, path)) is float and resolve(applied, path) == 4.0
 
 
 def test_assign_populates_and_clears_a_structural_none(named_model):
@@ -263,47 +240,6 @@ def test_assign_many_validates_and_updates_against_the_original_tree(named_model
     result = assign_many(model, {"stages[0]": replacement, second: 12.0})
     assert eqx.tree_equal(result.stages[0], replacement)
     assert result.stages[1].op.shift == 12.0
-
-
-def test_scale_at_preserves_dtype_and_has_the_closed_form_gradient(
-    named_model, precision
-):
-    """Fails if scaling widens a leaf or loses its sensitivity to the factor.
-
-    Truth: product by two and derivative equal to the selected leaf, one ULP.
-    """
-    path = "stages[mask].op.shift"
-    expected = resolve(named_model, path)
-
-    def scaled(factor):
-        return resolve(scale_at(named_model, path, factor), path)
-
-    factor = jnp.asarray(2.0, dtype=precision)
-    product = scaled(factor)
-    assert (
-        product.dtype == precision and not product.weak_type and product == 2 * expected
-    )
-    grad = jax.grad(scaled)(factor)
-    assert grad.dtype == precision
-    assert abs(grad - expected) <= ulps(1, expected)
-
-    with jax.enable_x64(False):
-        weak_float32 = jnp.asarray(2.0)
-    narrow = assign(named_model, path, weak_float32)
-    product = resolve(scale_at(narrow, path, factor), path)
-    assert product.dtype == jnp.float32 and not product.weak_type and product == 4.0
-
-
-def test_scale_at_refuses_non_inexact_leaves(named_model):
-    """Fails if integer leaves, empty slots or modules can be scaled.
-
-    Truth: exact invalid-target type contract.
-    """
-    for path in ("count", "optional", "stages[mask].op"):
-        with pytest.raises(TypeError, match=re.escape(path)):
-            scale_at(named_model, path, 2.0)
-    with pytest.raises(TypeError, match="real scale factor"):
-        scale_at(named_model, "stages[mask].op.shift", 1j)
 
 
 def test_atomic_writes(named_model):

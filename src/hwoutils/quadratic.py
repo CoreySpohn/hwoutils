@@ -5,7 +5,6 @@ import jax
 import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
-from hwoutils.numerics import eps
 from hwoutils.precision import require_float64
 
 
@@ -22,23 +21,6 @@ class Layout(eqx.Module):
         """Reject ambiguous coordinates."""
         if len(set(self.names)) != len(self.names):
             raise ValueError("Parameter names must be unique")
-
-
-def rank_mask(values, size, rtol=None):
-    """Select resolved singular values, in unit-column coordinates.
-
-    Args:
-        values: Singular values.
-        size: Largest matrix dimension.
-        rtol: Relative cutoff, or None for the default policy.
-
-    Returns:
-        Boolean mask in input order.
-    """
-    cutoff = size * eps(values) if rtol is None else rtol
-    return jnp.abs(values) > cutoff * jnp.maximum(
-        1, jnp.max(jnp.abs(values), initial=0)
-    )
 
 
 def _norm(x):
@@ -70,8 +52,6 @@ class Quadratic(eqx.Module):
     g: jax.Array
     _information: jax.Array | None
     _offset: jax.Array
-    _norms: jax.Array | None = None
-    _rows: jax.Array | None = None
 
     def __check_init__(self):
         """Check the representation and dimensions."""
@@ -85,8 +65,6 @@ class Quadratic(eqx.Module):
             self._offset,
         )
         n = len(self.layout.names)
-        if self.R is not None and self._norms is None:
-            raise ValueError("Missing column norms")
         if self.g.shape != (n,) or self._offset.shape != ():
             raise ValueError("Expected one score per parameter and a scalar offset")
         if self.R is None:
@@ -149,7 +127,6 @@ class Quadratic(eqx.Module):
         elif prior_rhs is not None:
             raise ValueError("prior_rhs needs prior_root")
         rows = a.shape[0]
-        norms = jax.lax.stop_gradient(jnp.linalg.norm(a, axis=0))
         if rows < n:
             # A square orthogonal change of row basis preserves the cost
             # for every input. Freeze that rotation for differentiation:
@@ -172,8 +149,6 @@ class Quadratic(eqx.Module):
             score,
             None,
             jnp.zeros_like(rho),
-            norms,
-            jnp.asarray(rows, dtype=jnp.int32),
         )
 
     @classmethod
@@ -214,44 +189,6 @@ class Quadratic(eqx.Module):
             return self._offset
         return self._offset + (self.z @ self.z + self.rho**2) / 2
 
-    def rank(self, rtol=None):
-        """Numerical rank of the supplied rows, including any prior.
-
-        Args:
-            rtol: Relative cutoff, or None for the default policy.
-
-        Returns:
-            Number of resolved directions.
-        """
-        if self.R is None:
-            raise ValueError("Rank requires a root")
-        a = self.R / jnp.where(self._norms > 0, self._norms, 1)
-        s = jnp.linalg.svd(a, compute_uv=False)
-        return rank_mask(s, jnp.maximum(self._rows, self.g.size), rtol).sum()
-
-    def principal_cosines(self, left, right):
-        """Cosines between two column groups, zero padded for null directions.
-
-        Use a data-only quadratic for data-only angles.
-
-        Args:
-            left: First group of column indices.
-            right: Second group of column indices.
-
-        Returns:
-            Cosines in decreasing order.
-        """
-        if self.R is None:
-            raise ValueError("Angles require a root")
-        bases = []
-        for indices in (left, right):
-            ix = jnp.asarray(indices, dtype=jnp.int32)
-            norms = self._norms[ix]
-            a = self.R[:, ix] / jnp.where(norms > 0, norms, 1)
-            u, s, _ = jnp.linalg.svd(a, full_matrices=False)
-            bases.append(u * rank_mask(s, jnp.maximum(self._rows, self.g.size)))
-        return jnp.linalg.svd(bases[0].T @ bases[1], compute_uv=False)
-
     def solve(self, rhs):
         """Solve a nonsingular system for one or more right sides.
 
@@ -280,15 +217,6 @@ class Quadratic(eqx.Module):
             return jnp.linalg.pinv(self.H, rtol=rtol, hermitian=True)
         inverse = jnp.linalg.pinv(self.R, rtol=rtol)
         return inverse @ inverse.T
-
-    def step(self):
-        """Return the optimum displacement and predicted cost decrease.
-
-        Returns:
-            Displacement and half the score dotted with it.
-        """
-        d = self.solve(self.g)
-        return d, self.g @ d / 2
 
     def logdet(self):
         """Log absolute determinant of the information.
@@ -331,137 +259,6 @@ class Quadratic(eqx.Module):
             g,
             None,
             self._offset + other._offset,
-            jnp.hypot(self._norms, other._norms),
-            self._rows + other._rows,
-        )
-
-    def condition(self, keep):
-        """Fix omitted coordinates to zero and retain the requested order.
-
-        Args:
-            keep: Static sequence of retained parameter indices.
-
-        Returns:
-            Restricted model ordered as requested.
-        """
-        layout = Layout(tuple(self.layout.names[k] for k in keep))
-        ix = jnp.asarray(keep, dtype=jnp.int32)
-        if self.R is None:
-            return Quadratic.from_information(
-                self.H[ix][:, ix], self.g[ix], layout=layout, c0=self.c0
-            )
-        block = Quadratic.from_whitened(
-            self.R[:, ix], self.z, layout=layout, g=self.g[ix]
-        )
-        return Quadratic(
-            layout,
-            block.R,
-            block.z,
-            _norm(jnp.stack((self.rho, block.rho))),
-            block.g,
-            None,
-            self._offset,
-            self._norms[ix],
-            self._rows,
-        )
-
-    def marginalize(self, keep, *, rtol=None):
-        """Profile omitted coordinates, dropping the integration normalization.
-
-        Indices are static. The information path assumes an invertible nuisance
-        block unless a pseudoinverse cutoff is supplied. For a deficient root
-        the score must lie in the supported nuisance subspace.
-
-        Args:
-            keep: Static sequence of retained parameter indices.
-            rtol: Relative cutoff, or None for the default policy.
-
-        Returns:
-            Profile model ordered as requested.
-        """
-        keep = tuple(keep)
-        if any(k < 0 or k >= self.g.size for k in keep):
-            raise ValueError("Invalid parameter index")
-        omit = tuple(k for k in range(self.g.size) if k not in keep)
-        if not omit:
-            return self.condition(keep)
-        layout = Layout(tuple(self.layout.names[k] for k in keep))
-        i = jnp.asarray(keep, dtype=jnp.int32)
-        j = jnp.asarray(omit)
-        if self.R is None:
-            a, b = self.H[j][:, j], self.H[j][:, i]
-            rhs = jnp.column_stack((b, self.g[j]))
-            x = (
-                jnp.linalg.solve(a, rhs)
-                if rtol is None
-                else jnp.linalg.pinv(a, rtol=rtol, hermitian=True) @ rhs
-            )
-            h = self.H[i][:, i] - b.T @ x[:, :-1]
-            return Quadratic.from_information(
-                (h + h.T) / 2,
-                self.g[i] - b.T @ x[:, -1],
-                layout=layout,
-                c0=self.c0 - self.g[j] @ x[:, -1] / 2,
-            )
-
-        a, b = self.R[:, j], self.R[:, i]
-        n = len(omit)
-        scale = jnp.where(self._norms[j] > 0, self._norms[j], 1)
-        a = a / scale
-        score = self.g[j] / scale
-        size = jnp.maximum(self._rows, self.g.size)
-        s = jnp.linalg.svd(a, compute_uv=False)
-        mask = rank_mask(s, size, rtol)
-        regular = jnp.all(mask)
-        identity = jnp.eye(self.g.size, dtype=a.dtype)
-
-        def full():
-            # vmap evaluates both branches, including their derivatives.
-            matrix = jnp.where(regular, jnp.column_stack((a, b)), identity)
-            q, r = jnp.linalg.qr(matrix)
-            z = q.T @ self.z
-            t = solve_triangular(r[:n, :n].T, score, lower=True)
-            return (
-                r[n:, n:],
-                z[n:],
-                self.g[i] - r[:n, n:].T @ t,
-                t @ t,
-                z[:n] @ z[:n],
-                self.rho,
-            )
-
-        def deficient():
-            # pinv has a fixed-rank derivative even at repeated singular values.
-            cutoff = size * eps(a) if rtol is None else rtol
-            peak = jax.lax.stop_gradient(jnp.max(s))
-            relative = cutoff / jnp.where(peak > 0, jnp.minimum(peak, 1), 1)
-            inverse = jnp.linalg.pinv(a, rtol=relative)
-            t = inverse.T @ score
-            y = a @ (inverse @ self.z)
-            projected = b - a @ (inverse @ b)
-            block = Quadratic.from_whitened(
-                jnp.where(regular, identity[:, n:], projected), self.z - y
-            )
-            return (
-                block.R,
-                block.z,
-                self.g[i] - b.T @ t,
-                t @ t,
-                y @ y,
-                _norm(jnp.stack((self.rho, block.rho))),
-            )
-
-        r, z, g, decrease, removed, rho = jax.lax.cond(jnp.all(mask), full, deficient)
-        return Quadratic(
-            layout,
-            r,
-            z,
-            rho,
-            g,
-            None,
-            self._offset + (removed - decrease) / 2,
-            self._norms[i],
-            self._rows,
         )
 
     def equilibrate(self):
@@ -487,32 +284,4 @@ class Quadratic(eqx.Module):
             self.g / scale,
             None,
             self._offset,
-            self._norms / scale,
-            self._rows,
         ), scale
-
-    def resolution(self, data):
-        """Map injected displacements to fitted ones for a given data block.
-
-        Args:
-            data: Unpenalized measurement model.
-
-        Returns:
-            Square response matrix.
-        """
-        if self.layout.names != data.layout.names:
-            raise ValueError("Parameter layouts differ")
-        return self.solve(data.H)
-
-    def logdet_gain(self, prior):
-        """Gaussian entropy reduction relative to a proper prior, in nats.
-
-        Args:
-            prior: Prior model with the same layout.
-
-        Returns:
-            Scalar gain in nats.
-        """
-        if self.layout.names != prior.layout.names:
-            raise ValueError("Parameter layouts differ")
-        return (self.logdet() - prior.logdet()) / 2
