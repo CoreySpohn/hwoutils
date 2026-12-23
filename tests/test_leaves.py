@@ -32,6 +32,7 @@ from hwoutils.leaves import (
     holds_tracer,
     is_concrete,
     is_foreign,
+    is_none,
     is_owned,
     optional,
     require_range,
@@ -762,6 +763,11 @@ def test_holds_tracer_enters_sequences_only():
     assert _traced_probe(holds_tracer)
     assert _traced_probe(lambda x: holds_tracer([1.0, (2.0, x)]))
     assert not _traced_probe(lambda x: holds_tracer({"a": x}))
+
+
+def test_is_none_keeps_the_empty_places_of_a_tree():
+    """Fails if a tree map with it as ``is_leaf`` drops a place that holds None."""
+    assert jax.tree.leaves((1, None, (None,)), is_leaf=is_none) == [1, None, None]
 
 
 def test_is_concrete_walks_every_leaf():

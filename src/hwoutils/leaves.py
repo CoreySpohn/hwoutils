@@ -68,6 +68,7 @@ __all__ = [
     "is_concrete",
     "is_data",
     "is_foreign",
+    "is_none",
     "is_owned",
     "is_param",
     "is_traced",
@@ -129,6 +130,20 @@ def is_param(x: Any) -> bool:
         ``eqx.is_inexact_array(x)``.
     """
     return eqx.is_inexact_array(x)
+
+
+def is_none(x: Any) -> bool:
+    """Return True for None.
+
+    Pass it as ``is_leaf`` so that a tree keeps the places that hold nothing.
+
+    Args:
+        x: Any pytree node.
+
+    Returns:
+        ``x is None``.
+    """
+    return x is None
 
 
 def is_traced(x: Any) -> bool:

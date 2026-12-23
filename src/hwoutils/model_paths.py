@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 
 from hwoutils.leaves import canonical as canonical_tree
+from hwoutils.leaves import is_none
 
 _NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"
 _KEY_PATTERN = rf"(?:\d+|{_NAME_PATTERN})"
@@ -114,10 +115,6 @@ def _converted(model, path: str, value):
     return value
 
 
-def _is_none(value):
-    return value is None
-
-
 def assign(model, path: str, value, *, convert: bool = False):
     """Return a copy of the model with one node replaced.
 
@@ -135,7 +132,7 @@ def assign(model, path: str, value, *, convert: bool = False):
     canonical = canonical_path(model, path)
     replacement = _converted(model, canonical, value) if convert else value
     return eqx.tree_at(
-        lambda tree: resolve(tree, canonical), model, replacement, is_leaf=_is_none
+        lambda tree: resolve(tree, canonical), model, replacement, is_leaf=is_none
     )
 
 
@@ -178,7 +175,7 @@ def _replace_entries(model, entries, replacements):
         lambda tree: tuple(resolve(tree, path) for _, path, _ in entries),
         model,
         replacements,
-        is_leaf=_is_none,
+        is_leaf=is_none,
     )
 
 
