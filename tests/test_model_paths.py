@@ -1,7 +1,8 @@
 """Dotted model paths: ``[k]`` indexes a tuple or list, never an array axis."""
 
 import re
-from typing import NamedTuple
+from types import MappingProxyType
+from typing import ClassVar, NamedTuple
 
 import equinox as eqx
 import jax
@@ -15,6 +16,8 @@ from hwoutils.model_paths import (
     assign,
     assign_many,
     canonical_path,
+    join,
+    paths_overlap,
     resolve,
 )
 
@@ -284,3 +287,98 @@ def test_destination_conversion(named_model, precision):
     assert result["new"].dtype == precision
     assert tangent["nested"][0] == 1j and tangent["real"] == 1
     assert tangent["new"] == 0
+
+
+class _Star(eqx.Module):
+    mass_Msun: jnp.ndarray
+
+
+class _Scene(eqx.Module):
+    star: _Star
+    planets: tuple
+
+
+def _scene():
+    return _Scene(_Star(jnp.asarray(1.0)), (jnp.asarray(2.0), jnp.asarray(3.0)))
+
+
+def test_resolve_reads_attributes_and_tuple_indices():
+    """Fails if a dotted path or a tuple index is read wrongly."""
+    model = _scene()
+    assert resolve(model, "star.mass_Msun") == 1.0
+    assert resolve(model, "planets[1]") == 3.0
+    assert resolve(model, "star") is model.star
+
+
+def test_resolve_refuses_malformed_paths():
+    """Fails if a path with an empty step or a bare index is accepted."""
+    for path in ("star..mass_Msun", "[0]", "planets[x]", ".star"):
+        with pytest.raises(ValueError, match="malformed"):
+            resolve(_scene(), path)
+
+
+def test_assign_replaces_one_node_and_leaves_the_rest():
+    """Fails if assign mutates the model or moves another leaf."""
+    model = _scene()
+    new = assign(assign(model, "star.mass_Msun", jnp.asarray(5.0)), "planets[0]", 7.0)
+    assert new.star.mass_Msun == 5.0 and new.planets[0] == 7.0
+    assert new.planets[1] == 3.0 and model.star.mass_Msun == 1.0
+
+
+def test_paths_overlap_matches_whole_nodes_only():
+    """Fails if a path prefix is confused with a longer name."""
+    assert paths_overlap("dynamics.orbits", "dynamics.orbits")
+    assert paths_overlap("dynamics.orbits", "dynamics.orbits[0].ex")
+    assert paths_overlap("dynamics.frame.dist_pc", "dynamics.frame")
+    assert not paths_overlap("dynamics.orbits", "dynamics.orbits_extra")
+    assert not paths_overlap("planets[0].Rp_Rearth", "planets[1].Rp_Rearth")
+
+
+def test_the_empty_path_is_the_model_and_overlaps_everything():
+    """Fails if the empty path does not read, replace or overlap as the model root."""
+    model = _scene()
+    assert resolve(model, "") is model
+    assert assign(model, "", 5) == 5
+    assert paths_overlap("", "star.mass_Msun") and paths_overlap("planets[0]", "")
+    assert paths_overlap("", "")
+
+
+def test_join_handles_empty_and_indexed_segments():
+    """Fails if a join leaves a stray dot or drops a segment."""
+    assert join("", "star.mass_Msun") == "star.mass_Msun"
+    assert join("scene", "") == "scene"
+    assert join("", "") == ""
+    assert join("planets", "[1].mass") == "planets[1].mass"
+    assert join("scene", "star.mass") == "scene.star.mass"
+    model = _scene()
+    assert resolve(model, join("", join("planets", "[1]"))) == 3.0
+
+
+class _Derived(eqx.Module):
+    x: jnp.ndarray
+
+
+class _TiedNode(eqx.Module):
+    """``b`` is derived from ``a``: a free ``a`` needs a writer of ``b`` reading it."""
+
+    tied_fields: ClassVar[MappingProxyType] = MappingProxyType({"b": ("a",)})
+    a: jnp.ndarray
+    b: _Derived
+
+
+class _Parent(eqx.Module):
+    node: _TiedNode
+
+
+def _tied():
+    return _TiedNode(jnp.asarray(1.0), _Derived(jnp.asarray(2.0)))
+
+
+def test_ancestors_start_at_the_root_and_stop_before_the_path():
+    """Fails if the root or an indexed step is skipped, or the path is yielded."""
+    model = _Parent(_tied())
+    assert [p for p, _ in ancestors(model, "node.b.x")] == ["", "node", "node.b"]
+    assert next(ancestors(model, "node.b.x"))[1] is model
+    assert list(ancestors(model, "")) == []
+    found = [p for p, _ in ancestors(_scene(), "planets[1]")]
+    assert found == ["", "planets"]

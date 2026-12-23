@@ -25,7 +25,7 @@
 - **Unit Conversions**: Conversion functions (angular, flux, distance, time) with zero astropy overhead; NumPy arrays and JAX arrays both work
 - **Image Transforms**: Flux-conserving resampling, sub-pixel shifts, and cubic spline interpolation
 - **JAX Extra**: The image transforms are JIT-compilable, differentiable, and GPU-accelerated (`pip install "hwoutils[jax]"`)
-- **Model Paths and Blocks**: Dotted paths that read and replace a node of a model (`hwoutils.model_paths`), and the contract of a fit's free entry that owns a node (`hwoutils.blocks`), behind the `jax` extra
+- **Model Paths**: Dotted paths that read and replace a node of a model (`hwoutils.model_paths`), behind the `jax` extra
 
 ## Installation
 
@@ -68,7 +68,7 @@ budgets. Add `pytest_plugins = ["hwoutils.testbudget.plugin"]` to the top-level
 ## Documentation
 
 For model paths and the block contract, see the
-[model paths and blocks guide](docs/model_paths_and_blocks.md). For the shared
+[model paths guide](docs/model_paths.md). For the shared
 repository text guard and pytest plugin, see the
 [internal reference guard guide](docs/internal_refs.md).
 
