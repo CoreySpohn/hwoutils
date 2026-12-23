@@ -26,6 +26,9 @@ def poisson(key: Array, mean: ArrayLike, shape: tuple[int, ...] | None = None) -
     This is the second method, and for a mean below 7 the sum of two draws of half of
     it, which is a Poisson count too.
 
+    A mean below zero counts as zero. An image from a Fourier transform has pixels at
+    minus the rounding error, and for them JAX returns -1, its code for a refused mean.
+
     Args:
         key: PRNG key.
         mean: Expected counts.
@@ -34,7 +37,7 @@ def poisson(key: Array, mean: ArrayLike, shape: tuple[int, ...] | None = None) -
     Returns:
         The counts, as integers.
     """
-    mean = jnp.asarray(mean)
+    mean = jnp.maximum(jnp.asarray(mean), 0)
     half = jnp.where(mean < _FEW, mean / 2, jnp.zeros_like(mean))
     first, second = jax.random.split(key)
     draw = partial(jax.random.poisson, shape=shape, method="approximate")

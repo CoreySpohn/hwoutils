@@ -43,6 +43,12 @@ def test_few_counts_have_the_exact_distribution(mean):
     assert parts.sum() < enough.sum() + 5 * (2 * enough.sum()) ** 0.5
 
 
+def test_a_mean_below_zero_counts_as_zero():
+    """Fails if a pixel at minus the rounding error gets the code of an error."""
+    mean = jnp.array([-0.5, -1e-9, 0.0])
+    np.testing.assert_array_equal(poisson(jax.random.key(0), mean, (100, 3)), 0)
+
+
 @pytest.mark.float64_only(reason="Traces a float32 mean with x64 enabled.")
 def test_a_mean_in_single_precision_stays_so(monkeypatch):
     """What the function does around JAX's own draw keeps the precision of the mean.
