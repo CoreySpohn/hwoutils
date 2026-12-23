@@ -112,6 +112,8 @@ ours to constrain. The public `is_foreign(node, foreign=())` predicate identifie
 `is_data` selects what to slice, stack, copy or serialize, `is_param` what a fit may free, and `is_traced`
 what host-only guards must skip. Nothing else should test array types.
 
+`is_none` is the `is_leaf` that keeps the places of a tree that hold nothing.
+
 Three helpers build on `is_traced`. `holds_tracer(values)` looks through nested lists and tuples.
 `is_concrete(*trees)` is true when no leaf of any pytree is a tracer; a Python number is concrete.
 `require_range(name, value, low, high)` raises `ValueError` for a concrete nonfinite or out-of-range
