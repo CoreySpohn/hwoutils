@@ -37,7 +37,7 @@ pip install "hwoutils[jax]"   # adds the JAX modules
 constants_and_conversions
 jax_configuration
 interpolation
-model_paths_and_blocks
+model_paths
 provenance
 leaves
 memory
