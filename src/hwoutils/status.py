@@ -66,7 +66,8 @@ SOURCE_LEFT_OUT = 1 << 16
 GROUPS_LEFT_OUT = 1 << 17
 # photomancy: the errors do not include how badly the data fitted
 MISFIT_LEFT_OUT = 1 << 18
-# coronagraphoto: a source moves farther than the resolution within a time bin
+# a blur that the answer leaves out: a source moves farther than the resolution within a
+# time bin, or a detector spreads charge that published numbers know nothing of
 BLUR_LEFT_OUT = 1 << 19
 # instrumentarium: the archive flags a pixel without rejecting it
 SUSPECT = 1 << 20
