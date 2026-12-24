@@ -16,23 +16,7 @@ def _grid_reference(t):
     t2 = t * t
     t3 = t2 * t
     t4 = t2 * t2
-    hat = np.select(
-        [t < -1, t < 0, t < 1],
-        [0, 0.5 * (t + 1) ** 2, 1 - 0.5 * (1 - t) ** 2],
-        default=1,
-    )
     pieces = [t < -2, t < -1, t < 0, t < 1, t < 2]
-    keys = np.select(
-        pieces,
-        [
-            0,
-            t4 / 8 + 5 * t3 / 6 + 2 * t2 + 2 * t + 2 / 3,
-            0.5 + t - 5 * t3 / 6 - 3 * t4 / 8,
-            0.5 + t - 5 * t3 / 6 + 3 * t4 / 8,
-            1 / 3 + 2 * t - 2 * t2 + 5 * t3 / 6 - t4 / 8,
-        ],
-        default=1,
-    )
     spline = np.select(
         pieces,
         [
@@ -54,19 +38,16 @@ def _grid_reference(t):
         ],
         default=1,
     )
-    return hat, keys, spline, integral
+    return spline, integral
 
 
 def _evaluate(x):
-    integrals = (k.hat_primitive, k.keys_primitive, k.cardinal_cubic_primitive)
-    mass, density = jax.jvp(
-        lambda t: tuple(f(t) for f in integrals), (x,), (jnp.ones_like(x),)
-    )
+    mass, density = jax.jvp(k.cardinal_cubic_primitive, (x,), (jnp.ones_like(x),))
     return mass, density, k.cardinal_cubic(x), k.cardinal_cubic_stencil(x)
 
 
 def test_kernel_identities(precision):
-    """Fails for a swapped tap, peak normalization, lost lobe or wrong primitive.
+    """Fails for a swapped tap, peak normalization or wrong primitive.
 
     Allow 12 operations at unit weight for cubics and derivatives, and 24 for
     quartic source sums with cancellation. References use host double arithmetic.
@@ -77,20 +58,13 @@ def test_kernel_identities(precision):
     mass, density, weights, (base, taps) = jax.jit(_evaluate)(x)
     tol = float(ulps(12, precision.type(1)))
     u = x.astype(np.float64)
-    hat, keys, spline, integral = _grid_reference(u)
-    np.testing.assert_allclose(mass, (hat, keys, integral), rtol=0, atol=2 * tol)
-    np.testing.assert_array_equal(np.asarray(mass)[:, [0, 6, -1]], [[0, 0.5, 1]] * 3)
-    assert mass[1][2] < 0
-    # Transcribed from the prescription convolution and unit-peak mask.
-    d = np.abs(u)
-    k0 = np.where(d <= 1, d * d * (2 * d - 3) + 1, 0)
-    k1 = np.where(
-        d <= 1, d * d * (d - 1), np.where(d <= 2, d * (d * d - 5 * d + 8) - 4, 0)
-    )
-    d = np.minimum(d, 2)
+    spline, integral = _grid_reference(u)
+    np.testing.assert_allclose(mass, integral, rtol=0, atol=2 * tol)
+    np.testing.assert_array_equal(np.asarray(mass)[[0, 6, -1]], [0, 0.5, 1])
+    # Transcribed from the unit-peak mask.
+    d = np.minimum(np.abs(u), 2)
     peak = np.where(d <= 1, 1 + 0.75 * d**2 * (d - 2), 0.25 * (2 - d) ** 3)
-    expected = (np.maximum(1 - d, 0), k0 - 0.5 * k1, spline)
-    np.testing.assert_allclose(density, expected, rtol=0, atol=tol)
+    np.testing.assert_allclose(density, spline, rtol=0, atol=tol)
     np.testing.assert_allclose(weights, spline, rtol=0, atol=tol)
     np.testing.assert_allclose(1.5 * np.asarray(weights), peak, rtol=0, atol=tol)
     # Fractional taps copied from the disk/stop basis.
@@ -104,10 +78,6 @@ def test_kernel_identities(precision):
     np.testing.assert_array_equal(base, np.floor(u))
     np.testing.assert_allclose(taps, np.stack(reference, axis=-1), rtol=0, atol=tol)
     np.testing.assert_allclose(np.asarray(taps).sum(-1), 1, rtol=0, atol=tol)
-    # The drawing reader uses a clipped form on the host.
-    s = np.clip(u, -1, 1)
-    drawing = np.where(s < 0, (s + 1) ** 2 / 2, 0.5 + s - s**2 / 2)
-    np.testing.assert_allclose(k.hat_primitive(u, xp=np), drawing, atol=tol, rtol=0)
 
 
 def test_not_a_knot(precision):

@@ -1,4 +1,4 @@
-"""Host-side build facts and owner-relative reads for model products."""
+"""Host-side build facts of model products."""
 
 import dataclasses
 import enum
@@ -14,7 +14,6 @@ from typing import NamedTuple
 import jax
 import numpy as np
 
-from hwoutils import model_paths
 from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
@@ -30,7 +29,6 @@ class _Absent(str):
 ABSENT = _Absent("absent")
 DIGEST_WORDS = 8
 _LABEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
-_OWNER = re.compile(r"[A-Za-z_]\w*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -310,41 +308,6 @@ def build_stamps(**facts: object) -> Stamps:
     )
 
 
-def prefix_stamps(prefix: str, stamps: Stamps) -> Stamps:
-    """Give a child's build stamps a common dotted prefix.
-
-    Args:
-        prefix: Lowercase dotted label for the child.
-        stamps: The child's sorted build stamps.
-
-    Returns:
-        The sorted build stamps with each label prefixed.
-    """
-    _check_label(prefix)
-    return tuple((f"{prefix}.{label}", value) for label, value in stamps)
-
-
-def merge_stamps(*stamps: Stamps) -> Stamps:
-    """Combine build stamps that agree on shared labels.
-
-    Args:
-        *stamps: Zero or more sorted stamp collections.
-
-    Returns:
-        Sorted union of the stamps.
-
-    Raises:
-        ValueError: If a label has two different values.
-    """
-    merged: dict[str, str] = {}
-    for collection in stamps:
-        for label, value in collection:
-            if label in merged and merged[label] != value:
-                raise ValueError(f"conflicting build stamps for {label!r}")
-            merged[label] = value
-    return tuple(sorted(merged.items()))
-
-
 class StampComparison(NamedTuple):
     """Three-way comparison of build facts, in label order.
 
@@ -541,74 +504,6 @@ def check_stamp_words(
         )
     stale = unknown.reshape(-1, len(labels)).any(axis=0)
     return tuple(label for label, flag in zip(labels, stale, strict=True) if flag)
-
-
-def qualify(owner: str, reads: Iterable[str]) -> tuple[str, ...]:
-    """Prefix relative read paths with their owner.
-
-    Args:
-        owner: Bare identifier for the owner.
-        reads: Model paths relative to the owner, including "" for its root.
-
-    Returns:
-        Owner-qualified model paths in input order.
-    """
-    if not owner.isidentifier():
-        raise ValueError(f"invalid read owner {owner!r}")
-    return tuple(model_paths.join(owner, read) for read in reads)
-
-
-def bind_reads(
-    reads: Iterable[str], roots: Mapping[str, str | None]
-) -> tuple[str, ...]:
-    """Rewrite owner-qualified reads as paths on a single model.
-
-    Args:
-        reads: Owner-qualified model paths.
-        roots: Model path of each owner, "" for the model root, or None for
-            an owner held outside the model.
-
-    Returns:
-        Bound paths in input order, omitting reads of held owners.
-
-    Raises:
-        ValueError: If a read names an owner absent from roots.
-    """
-    bound = []
-    for read in reads:
-        match = _OWNER.match(read)
-        owner = match.group() if match else read
-        relative = read[len(owner) :].removeprefix(".")
-        if owner not in roots:
-            raise ValueError(
-                f"unknown read owner {owner!r}; known owners: {sorted(roots)}"
-            )
-        root = roots[owner]
-        if root is not None:
-            bound.append(model_paths.join(root, relative))
-    return tuple(bound)
-
-
-def stale_reads(
-    reads: Iterable[str], writes: Iterable[str]
-) -> tuple[tuple[str, str], ...]:
-    """Find writes that overlap a product's reads.
-
-    Args:
-        reads: Paths the product read on a model.
-        writes: Paths written on the same model. Canonicalize both inputs
-            first when they may use more than one spelling for the same node.
-
-    Returns:
-        Every overlapping (write, read) pair in write order, then read order.
-    """
-    reads = tuple(reads)
-    return tuple(
-        (write, read)
-        for write in writes
-        for read in reads
-        if model_paths.paths_overlap(write, read)
-    )
 
 
 def _record(tag: str, *parts: bytes) -> bytes:
