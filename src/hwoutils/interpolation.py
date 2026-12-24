@@ -1,5 +1,7 @@
 """Piecewise-linear interpolation on a one-dimensional grid."""
 
+import functools
+
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -129,55 +131,90 @@ def interp_linear(
     return _interp_axis(x, xp, fp, axis or 0, pointwise, left, right)
 
 
-def _bracket(x, knots, dtype):
-    """Find the right interval and signed distances in the working width."""
-    host_x = not isinstance(x, jax.Array)
-    host_knots = not isinstance(knots, jax.Array)
-    if host_x and host_knots:
-        i = np.clip(np.searchsorted(knots, x, side="right") - 1, 0, knots.size - 2)
-        return (
-            jnp.asarray(i, dtype=jnp.int32),
-            jnp.asarray(x - knots[i], dtype),
-            jnp.asarray(x - knots[i + 1], dtype),
-            jnp.asarray(np.diff(knots)[i], dtype),
-            jnp.asarray(x < knots[0]),
-            jnp.asarray(x > knots[-1]),
-        )
+def _host_places(x, knots, dtype):
+    """Find the interval and the signed distances on the host, in float64."""
+    i = np.clip(np.searchsorted(knots, x, side="right") - 1, 0, max(knots.size - 2, 0))
+    after = np.minimum(i + 1, knots.size - 1)
+    return (
+        i.astype(np.int32),
+        (x - knots[i]).astype(dtype),
+        (x - knots[after]).astype(dtype),
+        (knots[after] - knots[i]).astype(dtype),
+        x < knots[0],
+        x > knots[-1],
+    )
 
-    if host_knots:
-        anchor, residual, keys, upper, _ = host_knot_coordinates(knots, dtype)
-        widths = jnp.asarray(np.diff(knots), dtype)
+
+def _split_query(x, dtype):
+    """Split host queries into a working part, the rest and a key for comparisons."""
+    high = x.astype(dtype)
+    low = np.subtract(x, high, where=np.isfinite(x), out=np.zeros_like(high))
+    return high, low, np.where(x < high, np.nextafter(high, dtype.type(-np.inf)), high)
+
+
+def _places(x, knots, dtype):
+    """Find the interval and the signed distances in the working width.
+
+    Each of the two is an array, or the parts that hold host values exactly.
+    """
+    if isinstance(knots, tuple):
+        anchor, residual, keys, upper, widths = knots
     else:
-        anchor = keys = jnp.asarray(knots, dtype)
-        residual = jnp.zeros_like(anchor)
-        widths = jnp.diff(anchor)
-        upper = anchor[-1]
-
-    if host_x:
-        rounded = x.astype(dtype)
-        downward = np.nextafter(rounded, dtype.type(-np.inf))
-        query = jnp.asarray(np.where(x < rounded, downward, rounded))
-        high = jnp.asarray(rounded)
-        low = jnp.asarray(
-            np.subtract(x, rounded, where=np.isfinite(x), out=np.zeros_like(rounded))
-        )
-        below = query < keys[0]
+        anchor = keys = knots.astype(dtype)
+        residual, upper = jnp.zeros_like(anchor), anchor[-1]
+        widths = jnp.diff(anchor, append=upper)
+    if isinstance(x, tuple):
+        high, low, query = x
         above = (high - upper) + low > 0
     else:
-        query = high = jnp.asarray(x, dtype)
-        low = 0.0
-        below, above = query < keys[0], query > upper
-    i = jnp.clip(jnp.searchsorted(keys, query, side="right") - 1, 0, keys.size - 2)
+        query = high = x.astype(dtype)
+        low, above = 0, query > upper
+    i = jnp.searchsorted(keys, query, side="right") - 1
+    i = jnp.clip(i, 0, max(keys.size - 2, 0))
+    after = jnp.minimum(i + 1, keys.size - 1)
     dl = (high - anchor[i]) + (low - residual[i])
-    dr = (high - anchor[i + 1]) + (low - residual[i + 1])
-    return i, dl, dr, widths[i], below, above
+    dr = (high - anchor[after]) + (low - residual[after])
+    return i, dl, dr, widths[i], query < keys[0], above
+
+
+@functools.partial(jax.jit, static_argnames=("policies", "pointwise"))
+def _read(places, samples, fills, policies, pointwise):
+    """Read a table, whose knot axis is the first, at queries or at places in it.
+
+    Compiled as one, because a read outside jit would compile each operation for each
+    new shape.
+    """
+    if len(places) == 2:
+        places = _places(*places, np.dtype(jnp.finfo(samples.dtype).dtype))
+    i, dl, dr, width, below, above = places
+    matched = i.ndim if pointwise else 0
+    shape = i.shape + (1,) * (samples.ndim - 1 - matched)
+    indices = jnp.indices(i.shape, dtype=jnp.int32, sparse=True) if pointwise else ()
+    lo = samples[(i, *indices)]
+    hi = samples[(jnp.minimum(i + 1, samples.shape[0] - 1), *indices)]
+    near = jnp.abs(dl) <= jnp.abs(dr)
+    offset = jnp.where(near, dl, dr)
+    sides = tuple(zip(policies, fills, (below, above), (0, -1), strict=True))
+    for policy, _, mask, _ in sides:
+        if policy != "extrapolate":
+            offset = jnp.where(mask, 0, offset)
+    # A single knot has no width, and two traced ones can be equal.
+    slope = jnp.where(width == 0, 0, offset / jnp.where(width == 0, 1, width))
+    value = jnp.where(near.reshape(shape), lo, hi) + slope.reshape(shape) * (hi - lo)
+    for policy, fill, mask, end in sides:
+        if policy in ("clamp", "fill"):
+            fill = samples[end] if policy == "clamp" else fill
+            value = jnp.where(mask.reshape(shape), fill, value)
+    return value, below, above
 
 
 def _interp_axis(x, xp, fp, axis, pointwise, left, right):
-    """Share interval selection between ordinary and pointwise table reads."""
+    """Check a table and its knots, and read it."""
     for fill in (left, right):
         if isinstance(fill, str) and fill not in ("clamp", "extrapolate", "raise"):
             raise ValueError(f"Unknown tail policy {fill!r}.")
+    named = ("clamp" if fill is None else fill for fill in (left, right))
+    policies = tuple(fill if isinstance(fill, str) else "fill" for fill in named)
     if jnp.iscomplexobj(x) or jnp.iscomplexobj(xp):
         raise ValueError("Interpolation coordinates must be real.")
     if holds_tracer(x):
@@ -202,52 +239,28 @@ def _interp_axis(x, xp, fp, axis, pointwise, left, right):
             raise ValueError("Knots must be finite and strictly increasing.")
         if np.any(widths < np.finfo(dtype).tiny):
             raise ValueError("Knot widths must be resolvable at the working precision.")
-    matched = x.ndim if pointwise else 0
-    if pointwise and samples.shape[1 : 1 + matched] != x.shape:
+    if pointwise and samples.shape[1 : 1 + x.ndim] != x.shape:
         raise ValueError("Pointwise sample axes must match the query shape.")
-    shape = x.shape + (1,) * (samples.ndim - 1 - matched)
-    if xp.size == 1:
-        value = jnp.broadcast_to(samples[0], x.shape + samples.shape[1 + matched :])
-        if isinstance(x, jax.Array) and not isinstance(xp, jax.Array):
-            _, _, lower, upper, _ = host_knot_coordinates(xp, dtype)
-            below, above = x < lower[0], x > upper
-        elif not isinstance(x, jax.Array) and isinstance(xp, jax.Array):
-            rounded = x.astype(dtype)
-            delta = (jnp.asarray(rounded) - xp[0]) + jnp.asarray(x - rounded, dtype)
-            below, above = delta < 0, delta > 0
-        else:
-            below, above = x < xp[0], x > xp[0]
+    if not device:
+        places = _host_places(x, xp, dtype)
     else:
-        i, dl, dr, width, below, above = _bracket(x, xp, dtype)
-        indices = (
-            jnp.indices(x.shape, dtype=jnp.int32, sparse=True) if pointwise else ()
-        )
-        lo, hi = samples[(i, *indices)], samples[(i + 1, *indices)]
-        near = jnp.abs(dl) <= jnp.abs(dr)
-        offset = jnp.where(near, dl, dr)
-        for fill, mask in ((left, below), (right, above)):
-            if not isinstance(fill, str) or fill != "extrapolate":
-                offset = jnp.where(mask, 0, offset)
-        # Two traced knots can be equal. Their offset is zero then, and so is the step.
-        width = jnp.where(width == 0, 1, width)
-        base = jnp.where(near.reshape(shape), lo, hi)
-        value = base + (offset / width).reshape(shape) * (hi - lo)
-    for fill, mask, endpoint in (
-        (left, below, samples[0]),
-        (right, above, samples[-1]),
-    ):
-        if isinstance(fill, str):
-            if fill == "extrapolate":
-                continue
-            if fill == "raise":
-                message = "Query outside knot range."
-                if is_traced(mask):
-                    value = eqx.error_if(value, jnp.any(mask), message)
-                elif np.any(mask):
-                    raise ValueError(message)
-                continue
-            fill = None
-        value = jnp.where(
-            mask.reshape(shape), endpoint if fill is None else fill, value
-        )
+        knots = xp
+        if not isinstance(xp, jax.Array):
+            widths = np.diff(xp, append=xp[-1]).astype(dtype)
+            knots = (*host_knot_coordinates(xp, dtype)[:4], widths)
+        places = (x if isinstance(x, jax.Array) else _split_query(x, dtype), knots)
+    fills = [None if isinstance(fill, str) else fill for fill in (left, right)]
+    # A number has no precision. Cast here, it brings no float64 into a float32 trace.
+    fills = tuple(
+        jnp.asarray(fill, work) if isinstance(fill, (int, float)) else fill
+        for fill in fills
+    )
+    value, below, above = _read(places, samples, fills, policies, pointwise)
+    for policy, mask in zip(policies, (below, above), strict=True):
+        if policy == "raise":
+            message = "Query outside knot range."
+            if is_traced(mask):
+                value = eqx.error_if(value, jnp.any(mask), message)
+            elif np.any(mask):
+                raise ValueError(message)
     return value
