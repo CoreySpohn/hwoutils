@@ -78,6 +78,8 @@ HIDDEN = 1 << 21
 TOO_FAINT = 1 << 22
 # coronagraphoto: the record itself says that it is bad
 REJECTED = 1 << 24
+# chargedup: more electrons come to a pixel in one frame than it can hold
+SATURATED = 1 << 25
 
 _NAMES = {
     word.bit_length() - 1: name
