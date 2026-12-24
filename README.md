@@ -26,6 +26,7 @@
 - **Image Transforms**: Flux-conserving resampling, sub-pixel shifts, and cubic spline interpolation
 - **JAX Extra**: The image transforms are JIT-compilable, differentiable, and GPU-accelerated (`pip install "hwoutils[jax]"`)
 - **Model Paths**: Dotted paths that read and replace a node of a model (`hwoutils.model_paths`), behind the `jax` extra
+- **Files**: Any tree of models in one file that comes back equal to the last bit (`hwoutils.files`), behind the `jax` extra
 
 ## Installation
 
@@ -68,7 +69,8 @@ budgets. Add `pytest_plugins = ["hwoutils.testbudget.plugin"]` to the top-level
 ## Documentation
 
 For model paths and the block contract, see the
-[model paths guide](docs/model_paths.md). For the shared
+[model paths guide](docs/model_paths.md). For models in files, see the
+[files guide](docs/files.md). For the shared
 repository text guard and pytest plugin, see the
 [internal reference guard guide](docs/internal_refs.md).
 
