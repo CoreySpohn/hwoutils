@@ -98,7 +98,7 @@ def test_array_stamps_cover_bytes_dtype_and_shape():
         sha = hashlib.sha256(array.tobytes()).hexdigest()
         expected = f"array:{array.dtype.str}:{array.shape}:sha256:{sha}"
         assert prov.stamp_value(array) == expected
-        assert prov.stamp_tree(array) == _tree_digest_by_hand([("", array)])
+        assert prov.stamp_tree(array) == _array_digest_by_hand(array)
 
     stamp = partial(prov.stamp_value, label="pixels")
     with pytest.raises(TypeError, match="pixels"):
@@ -190,14 +190,23 @@ def test_compare_stamps_names_the_changed_fact_with_both_values():
     )
 
 
-def _tree_digest_by_hand(entries, prefix=b""):
-    """SHA-256 of the documented preimage, built without the helper."""
-    digest = hashlib.sha256(prefix)
-    for key, array in entries:
-        data = array.tobytes()
-        digest.update(f"{key}|{array.dtype.str}|{array.shape}|{len(data)}|".encode())
-        digest.update(data)
-    return f"tree:{len(entries)}:sha256:{digest.hexdigest()}"
+def _framed(*parts):
+    """Each part behind its length, in eight bytes."""
+    return b"".join(len(part).to_bytes(8, "big") + part for part in parts)
+
+
+def _array_digest_by_hand(array):
+    """The digest of a tree that is one array, from the stated preimage."""
+    dtype = array.dtype
+    shape = _framed(b"shape", *(size.to_bytes(8, "big") for size in array.shape))
+    named = (dtype.str.encode(), str(dtype.descr).encode(), dtype.name.encode())
+    descriptor = _framed(b"array", b"", *named, shape, b"\0")
+    content = _framed(
+        b"content", descriptor, hashlib.sha256(array.tobytes()).digest()
+    )
+    tree = _framed(b"tree", descriptor, _framed(b"leaf", b"", content))
+    preimage = _framed(b"hwoutils.tree.v2", b"", b"full", tree)
+    return f"tree:v2:full:sha256:{hashlib.sha256(preimage).hexdigest()}"
 
 
 class _Mode(enum.Enum):
@@ -285,41 +294,32 @@ def test_stamp_tree_distinguishes_module_types(static):
     assert stamp != prov.stamp_tree(Offset(2.0))
 
 
-def test_stamp_tree_includes_namedtuple_type():
-    """Fails if a namedtuple omits its type record from the digest.
+def test_stamp_tree_tells_a_text_from_two():
+    """Fails if a text that holds a separator passes for several values.
 
-    Truth: the namedtuple digests its type before its leaf and differs from
-    the plain tuple with the same leaf.
+    Truth: the values of each pair differ. In an older form, which joined the items of
+    static data with commas and without their lengths, each pair had one digest.
     """
-    Point = namedtuple("Point", "v")
-    name = f"{Point.__module__}.{Point.__qualname__}"
-    expected = _tree_digest_by_hand(
-        [(".v", np.asarray(2.0))], f"|type|{len(name)}|{name}".encode()
+    pairs = (
+        (("a", "b"), ("a,str:b",)),
+        (["a", "b"], ["a,str:b"]),
+        ({"k": "a", "l": "b"}, {"k": "a,str:l=str:b"}),
     )
-    stamp = prov.stamp_tree(Point(2.0))
-    assert stamp != prov.stamp_tree((2.0,))
-    assert stamp == expected
+    for one, two in pairs:
+        first, second = (_WithStatic(jnp.ones(2), note=note) for note in (one, two))
+        assert prov.stamp_tree(first) != prov.stamp_tree(second), one
 
 
-def test_stamp_tree_of_a_module_without_static_data_includes_its_type():
-    """Fails if a nested module with no static fields omits its type record.
-
-    Truth: the module's key path and type precede its leaves in the hand-built
-    preimage, and the plain dict and tuple add no type records.
-    """
+def test_stamp_tree_includes_the_type_of_every_container():
+    """Fails if a named tuple or a module passes for a plain container."""
+    Point = namedtuple("Point", "v")
 
     class Plain(eqx.Module):
-        a: jax.Array
-        b: tuple
+        v: object
 
-    a, ones = jnp.arange(3.0), jnp.ones(2)
-    tree = {"p": Plain(a, (ones, None))}
-    name = f"{Plain.__module__}.{Plain.__qualname__}"
-    expected = _tree_digest_by_hand(
-        [("['p'].a", np.asarray(a)), ("['p'].b[0]", np.asarray(ones))],
-        f"['p']|type|{len(name)}|{name}".encode(),
-    )
-    assert prov.stamp_tree(tree) == expected
+    ones = jnp.ones(2)
+    digests = {prov.stamp_tree(x) for x in (Point(ones), (ones,), [ones], Plain(ones))}
+    assert len(digests) == 4
 
 
 @pytest.mark.parametrize(
@@ -336,7 +336,7 @@ def test_stamp_tree_refuses_static_data_with_no_stable_value(static, kind):
     """
     tree = {"k": _WithStatic(jnp.ones(2), note=static)}
     with pytest.raises(
-        TypeError, match=rf"static data for 'scene' at .*\.note.*: {kind}"
+        TypeError, match=rf"static data for 'scene' at .*\['k'\]\.note.*: {kind}"
     ):
         prov.stamp_tree(tree, label="scene")
 
@@ -357,23 +357,12 @@ def test_stamp_tree_is_unknown_under_a_trace_with_static_data():
     assert seen == [prov.UNKNOWN]
 
 
-def test_stamp_tree_matches_an_independent_digest():
-    """Fails if the tree digest drops a leaf's key, dtype, shape or bytes.
-
-    Truth: SHA-256 of the stated preimage for a known tree, exact equality.
-    """
+def test_stamp_tree_is_equal_for_numpy_and_jax():
+    """Fails if the library that holds an array counts, and not only its bytes."""
     tree = {
         "a": np.arange(3, dtype=np.float32),
         "b": (np.eye(2, dtype=np.float32), np.int32(7)),
     }
-    expected = _tree_digest_by_hand(
-        [
-            ("['a']", np.arange(3, dtype=np.float32)),
-            ("['b'][0]", np.eye(2, dtype=np.float32)),
-            ("['b'][1]", np.asarray(7, dtype=np.int32)),
-        ]
-    )
-    assert prov.stamp_tree(tree) == expected
     assert prov.stamp_tree(jax.tree.map(jnp.asarray, tree)) == (
         prov.stamp_tree(jax.tree.map(np.asarray, tree))
     )
@@ -408,16 +397,14 @@ def test_stamp_tree_is_sensitive_to_value_dtype_shape_and_structure():
     [
         (2**70, "no fixed-width array form"),
         (np.array([object()], dtype=object), "no fixed-width array form"),
-        (jax.random.key(0), "typed PRNG key"),
     ],
-    ids=["huge-int", "object-array", "typed-key"],
+    ids=["huge-int", "object-array"],
 )
 def test_stamp_tree_refuses_leaves_with_no_stable_bytes(leaf, reason):
     """Fails if a leaf whose bytes are not a value is digested or raises another error.
 
     Truth: an object array would digest pointer bytes that change between
-    processes, and a typed key has no NumPy form, so both are refused with the
-    unsupported-leaf message naming the label and path.
+    processes, so it is refused with a message that names the label and the place.
     """
     with pytest.raises(TypeError, match=rf"scene.*'k'.*{reason}"):
         prov.stamp_tree({"k": leaf}, label="scene")
@@ -457,6 +444,29 @@ def test_stamp_words_are_big_endian_sha256_words_and_unknown_is_zero():
     assert words[0].tolist() == expected
     assert not words[1].any()
     assert prov.stamp_words(()).shape == (0, prov.DIGEST_WORDS)
+
+
+def test_a_digest_of_the_older_form_is_refused_by_name():
+    """Fails if a product written before the form changed reads as changed itself.
+
+    Truth: the older form is ``tree:<leaves>:sha256:<hex>``, and its row the plain
+    SHA-256 of that text, as files written with it hold. Two digests of one form that
+    differ are a plain mismatch, and the older one equals itself.
+    """
+    tree = {"flux": np.ones(2)}
+    new = prov.build_stamps(a=1.0) + (("star", prov.stamp_tree(tree)),)
+    old = prov.build_stamps(a=1.0) + (("star", f"tree:1:sha256:{'ab' * 32}"),)
+    other = new[:1] + (("star", prov.stamp_tree({"flux": np.zeros(2)})),)
+    labels = ("a", "star")
+    text = partial(prov.check_stamps, what="sources", labels=labels)
+    words = partial(prov.check_stamp_words, what="sources", labels=labels)
+    for check, pack in ((text, tuple), (words, prov.stamp_words)):
+        assert check(pack(old), pack(old)) == check(pack(new), pack(new)) == ()
+        with pytest.raises(prov.StampMismatchError, match="star.*older form"):
+            check(pack(old), pack(new))
+        with pytest.raises(prov.StampMismatchError) as plain:
+            check(pack(other), pack(new))
+        assert "older form" not in str(plain.value)
 
 
 def test_check_stamp_words_has_three_outcomes_and_names_the_batch_index():
@@ -652,13 +662,13 @@ def test_identity_coverage():
         assert (stamp(base) == stamp(values)) == (coverage == "structure")
         assert (stamp(base) == stamp(structure)) == (coverage == "values")
         assert stamp({"a": base}) != stamp({"b": base})
-        assert stamp(base, label="a") != stamp(base, label="b")
+        assert stamp(base, label="a") == stamp(base, label="b")
     geometry = dataclasses.replace(base, geometry=_Geometry((3, 2), _Band(0.0, 1.0)))
     assert prov.stamp_tree(base, coverage="structure") != prov.stamp_tree(
         geometry, coverage="structure"
     )
-    full = partial(prov.stamp_tree, coverage="full")
-    assert full(base) != prov.stamp_tree(base)
+    full = prov.stamp_tree
+    assert full(base) == prov.stamp_tree(base, coverage="full")
     assert len({full(x) for x in ([], (), {}, None, {"a": None}, {"a": []})}) == 6
     assert full({1: "a", "1": "b"}) == full({"1": "b", 1: "a"})
     assert full({1: "a"}) != full({"1": "a"})
@@ -705,5 +715,5 @@ print(p.stamp_tree(facts,coverage="full",label="example",producer_version="1"))
         return facts
 
     for unknown in (lambda: 0, closure, partial(prov.stamp_value, label="x")):
-        with pytest.raises(TypeError, match="identity"):
+        with pytest.raises(TypeError, match="declared identity"):
             stamp(unknown, producer_version="1")

@@ -13,8 +13,9 @@ proceed. Use `check_stamps` to raise on mismatches and get the unverified labels
 back.
 
 To stamp a whole subtree of a model, such as the star a product froze, use
-`stamp_tree`. It digests each leaf's key path, dtype, shape and bytes, so any
-change of value, dtype, shape or field name changes the stamp. It digests static
+`stamp_tree`. It digests each leaf's place, dtype, shape and bytes, so any
+change of value, dtype, shape or field name changes the stamp. Every part is framed
+by its length, so no text can pass for two. It digests static
 data too: the `static=True` fields of an Equinox module, a `register_static`
 object, a host table. Numbers, strings, enums, classes, tuples, dicts, host
 tables, arrays and dataclasses are encoded by value. A function, or any object
@@ -31,7 +32,12 @@ between the elements is a leaf instead. When the reader needs the value and it
 is small, the leaf is the value. When the value is only compared, the leaf is
 its digest words: `stamp_words` returns one row of eight `uint32` words per
 stamp (the SHA-256 of the typed text, big-endian; zeros for `UNKNOWN`), and a
-batch of them stacks to `(N, L, 8)` with the ordinary tree map.
+batch of them stacks to `(N, L, 8)` with the ordinary tree map. The row of a
+`stamp_tree` begins with the word `tree` in place of the first of the eight.
+
+Digests that begin with `tree:<number>:` are of an older form, in which some
+different trees had one digest. A product that was written with them is refused
+beside its owner, and the message says so. Build it again.
 
 `check_stamp_words(built, current, labels=..., what=...)` compares two such
 arrays that broadcast to `(..., L, 8)`. A label is unverified when its row is
