@@ -179,12 +179,17 @@ def compare(
         if before != after:
             verdict.deltas.append((name, before, after))
     unique = int(summary.get("unique_programs", 0))
-    base_unique = int(baseline.get("unique_programs", 0))
-    limit = round(base_unique * UNIQUE_HEADROOM)
+    base_unique = baseline.get("unique_programs")
+    limit = round((base_unique or 0) * UNIQUE_HEADROOM)
     verdict.measured.update(
         programs=sum(measured.values()), unique=unique, unique_limit=limit
     )
-    if base_unique and unique > limit:
+    if verdict.measured["programs"] and not unique:
+        verdict.failures.append(
+            "no program of this run could be identified, so the count of unique "
+            "programs says nothing. The hook on the compiler of JAX no longer fits."
+        )
+    if base_unique is not None and unique > limit:
         top = sorted(verdict.deltas, key=lambda r: r[2] - r[1], reverse=True)[:3]
         where = "; ".join(f"{n} {a} -> {b}" for n, a, b in top)
         verdict.failures.append(

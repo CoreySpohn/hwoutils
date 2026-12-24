@@ -116,8 +116,8 @@ def format_trend(records: list[dict], last: int = 20) -> str:
     if flags:
         for metric, frac in flags.items():
             lines.append(
-                f"FLAG {metric}: {frac:+.0%} over the mean of the last {WINDOW} "
-                "comparable runs"
+                f"FLAG {metric}: {frac:+.0%} over the mean of the last comparable "
+                f"runs, at most {WINDOW}"
             )
     else:
         lines.append("no growth flags")
