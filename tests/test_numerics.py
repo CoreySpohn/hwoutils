@@ -15,6 +15,9 @@ def test_roundoff_depth_and_spacing(precision):
     unit = np.spacing(scale)
     assert numerics.eps(dtype) == np.finfo(dtype).eps
     assert numerics.eps(jnp.asarray(scale) * 1j) == np.finfo(dtype).eps
+    for host in (np.float32, np.float64):  # a NumPy value has a width of its own
+        assert numerics.eps(host(1)) == numerics.eps(np.ones(2, host) * 1j)
+        assert numerics.eps(host(1)) == np.finfo(host).eps
     tiny = dtype(8) * np.finfo(dtype).tiny
     np.testing.assert_array_equal(jax.jit(numerics.ulp)(tiny), np.spacing(tiny))
     assert numerics.ulp(-scale) == unit
@@ -49,6 +52,9 @@ def test_host_structure():
     assert numerics.same(wave, wave + 1e-3) is False
     assert not numerics.same(wave, wave + 4 * step)
     assert numerics.same(0.0, 0.5e-9, floor=1e-9)
+    largest = float(np.finfo(np.float32).max)
+    assert numerics.same(largest, 1.0) is False
+    assert numerics.same(1e39, 2e39) is False and numerics.same(1e39, 1e39)
     axis = np.linspace(600, 601, 21, dtype=np.float32)
     assert numerics.is_uniform(axis) is True
     axis[10] += 32 * step
