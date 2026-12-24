@@ -13,39 +13,6 @@ from scipy.interpolate import CubicSpline
 from hwoutils.leaves import HostGrid
 
 
-def hat_primitive(u: ArrayLike, *, xp=jnp):
-    """Integrate the grid and lattice hat from negative infinity.
-
-    Args:
-        u: Upper limit in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Cumulative mass, from zero to one.
-    """
-    t = xp.clip(u, -1, 1)
-    return xp.where(t < 0, (1 + t) ** 2 / 2, 1 - (1 - t) ** 2 / 2)
-
-
-def keys_primitive(u: ArrayLike, *, xp=jnp):
-    """Integrate the grid's Keys cubic at -0.5 from negative infinity.
-
-    Args:
-        u: Upper limit in sample spacings.
-        xp: Array backend.
-
-    Returns:
-        Signed cumulative mass, with total area one.
-    """
-    t = xp.clip(u, -2, 2)
-    d = xp.abs(t)
-    inner = 0.5 + t * (1 + t**2 * (3 * d / 8 - 5 / 6))
-    # Evaluate the small negative lobe from the support edge.
-    edge = 2 - d
-    tail = edge**3 * (edge / 8 - 1 / 6)
-    return xp.where(d < 1, inner, xp.where(t < 0, tail, 1 - tail))
-
-
 def cardinal_cubic(u: ArrayLike, *, xp=jnp):
     """Evaluate the cubic B-spline used for grid and mask coefficients.
 
