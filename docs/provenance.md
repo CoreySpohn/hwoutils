@@ -75,10 +75,7 @@ with warnings.catch_warnings():
         assert "scene.star" in str(warning)
 ```
 
-A product can also record the model nodes it read during construction. Qualify each
-path with the owner's name. To check whether a write makes the product stale, bind
-those reads to their paths on the model. An owner held outside that model has no
-writable path, so use `None` for its root.
+`compare_stamps` says which facts differ and which cannot be compared.
 
 ```python
 from hwoutils import provenance
@@ -88,12 +85,6 @@ requested = provenance.build_stamps(band_nm=600, source="calibration")
 comparison = provenance.compare_stamps(built, requested)
 assert comparison.mismatched == (("band_nm", "int:550", "int:600"),)
 assert comparison.unverified == ("source",)
-
-reads = provenance.qualify("scene", ("star.spectrum",))
-reads += provenance.qualify("sampling", ("grid",))
-bound = provenance.bind_reads(reads, {"scene": "", "sampling": None})
-assert bound == ("star.spectrum",)
-assert provenance.stale_reads(bound, ("star",)) == (("star", "star.spectrum"),)
 ```
 
 ### An owner that no read receives

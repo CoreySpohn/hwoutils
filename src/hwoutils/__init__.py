@@ -29,13 +29,11 @@ _EXPORTS = {
     "factor_modes": "lowrank",
     "files": "files",
     "float_dtype": "precision",
-    "hat_primitive": "kernels",
     "host_build": "precision",
     "i0_sqrt": "kernels",
     "interp_linear": "interpolation",
     "kaiser_sinc": "kernels",
     "kernels": "kernels",
-    "keys_primitive": "kernels",
     "like": "precision",
     "lowrank": "lowrank",
     "not_a_knot_operator": "kernels",
@@ -44,12 +42,10 @@ _EXPORTS = {
     "promoted_dtype": "precision",
     "provenance": "provenance",
     "require_float64": "precision",
-    "same_angle_deg": "angles",
     "set_host_device_count": "jax_config",
     "set_platform": "jax_config",
     "solve_modes": "lowrank",
     "stamp_tree": "provenance",
-    "wrapped_difference_deg": "angles",
 }
 
 __all__ = ["__version__", *_EXPORTS]
