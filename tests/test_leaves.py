@@ -962,6 +962,8 @@ def test_refuse_if():
     assert refuse_if(False, 2.0, "no") == 2.0
     with pytest.raises(ValueError, match="too far"):
         refuse_if(np.array([False, True]), 2.0, "too far")
+    known = jnp.array([False])
+    assert jax.jit(lambda x: refuse_if(known, x, "no"))(2.0) == 2.0
     compiled = jax.jit(lambda x: refuse_if(x > 1, x, "too far"))
     assert compiled(jnp.ones(2)).tolist() == [1, 1]
     with pytest.raises(Exception, match="too far"):

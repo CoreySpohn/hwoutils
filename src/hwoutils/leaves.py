@@ -852,7 +852,7 @@ def refuse_if(fault: Any, value: Any, why: str) -> Any:
     """
     if not is_concrete(fault):
         return eqx.error_if(value, fault, why)
-    if np.any(fault):
+    if np.any(np.asarray(fault)):
         raise ValueError(why)
     return value
 
