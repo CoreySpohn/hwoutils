@@ -103,9 +103,8 @@ to float64 is exact and requires x64.
 
 The check flags NumPy leaves, Python numbers, weakly typed arrays, and unsupported working dtypes
 (including float16 and bfloat16). Typed PRNG keys and integer and boolean arrays
-are valid. `check_tree` enters only Modules owned by the workspace libraries; `require_tree` enters every
-Module except those of third-party packages (the Equinox `nn` layers, Diffrax, Interpax), whose own fields are not
-ours to constrain. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
+are valid. Both enter every Module except those of third-party packages (the Equinox `nn` layers, Diffrax,
+Interpax), whose own fields are not ours to constrain. Name others in `foreign=`. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
 
 ## Three predicates
 
