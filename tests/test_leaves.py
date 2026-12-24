@@ -611,6 +611,61 @@ def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch)
     result.stdout.fnmatch_lines(["*LeafContractError*breaks the leaf rule*"])
 
 
+_FILE_TESTS = """
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import pytest
+
+
+class Curve(eqx.Module):
+    form: object
+    scale: jax.Array
+
+
+class Live(eqx.Module):
+    handle: object = eqx.field(static=True)
+
+
+@pytest.fixture
+def curve():
+    return Curve(lambda x: x, jnp.ones(2))
+
+
+def test_open_function(curve):
+    pass
+
+
+def test_the_same_kind_again(curve):
+    pass
+
+
+def test_exempt():
+    Live(open)
+
+
+def test_named_function_and_a_trace():
+    jax.jit(lambda x: Curve(jnp.exp, x).scale)(jnp.ones(2))
+    Curve(jnp.exp, jnp.ones(2))
+"""
+
+
+def test_plugin_sends_each_kind_of_module_through_a_file(pytester, monkeypatch):
+    """Exact count basis. Fails if a Module that no file can hold passes, or if a class
+    on the list, a traced object or a kind that was already seen fails a test."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    pytester.makeconftest('pytest_plugins = ["hwoutils.leaves_contract"]')
+    pytester.makeini(
+        "[pytest]\nleaf_contract_packages = test_file_cases\nfile_contract = true\n"
+        "file_contract_exempt =\n    test_file_cases:Live  it holds an open handle\n"
+    )
+    pytester.makepyfile(test_file_cases=_FILE_TESTS)
+    result = pytester.runpytest_subprocess()
+    result.assert_outcomes(passed=3, errors=1)
+    result.stdout.fnmatch_lines(["test_file_cases:Curve: *", "*.form: the function*"])
+    result.stdout.fnmatch_lines(["3 kinds of Module*, 1 classes cannot be stored"])
+
+
 class Keyed(eqx.Module):
     key: jax.Array
     value: jax.Array

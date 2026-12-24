@@ -21,10 +21,19 @@ the number of constructions; ``--leaf-report PATH`` also writes every record and
 the concrete classes no test built as JSON (one file per xdist worker, suffixed
 with the worker id).
 
+With the ini option ``file_contract = true`` a Module must also come back equal from a
+file (:mod:`hwoutils.files`). The first object of every kind that a test builds, by its
+class and the types in its fields, is sent through one, and the test fails if that is
+not possible. A class that is not meant for files is named in ``file_contract_exempt``,
+one line for each, with the reason::
+
+    file_contract_exempt = ["yourpackage.live:OpenPackage  it holds open files"]
+
 The library under test is the ``leaf_contract_packages`` ini option, or the
 ``[project] name`` of the root ``pyproject.toml`` when that is unset.
 """
 
+import dataclasses
 import inspect
 import json
 import os
@@ -36,7 +45,8 @@ from pathlib import Path
 import equinox as eqx
 import pytest
 
-from hwoutils.leaves import _check, is_owned
+from hwoutils import files
+from hwoutils.leaves import _check, _package, is_concrete, is_owned
 
 _KEY = "leaf-contract"
 
@@ -56,6 +66,18 @@ def pytest_addoption(parser):
         type="args",
         default=[],
         help="top-level packages whose Modules the leaf contract records",
+    )
+    parser.addini(
+        "file_contract",
+        type="bool",
+        default=False,
+        help="fail a test that builds a Module which no file can hold",
+    )
+    parser.addini(
+        "file_contract_exempt",
+        type="linelist",
+        default=[],
+        help="Modules that no file has to hold: package.module:Class, then the reason",
     )
     parser.getgroup("leaf-contract").addoption(
         "--leaf-report",
@@ -80,7 +102,12 @@ def pytest_configure(config):
         config: The pytest configuration object.
     """
     packages = config.getini("leaf_contract_packages") or _project_packages(config)
-    plugin = LeafContract(frozenset(packages), config.getoption("--leaf-report"))
+    exempt = [line.split()[0] for line in config.getini("file_contract_exempt")]
+    plugin = LeafContract(
+        frozenset(packages),
+        config.getoption("--leaf-report"),
+        exempt if config.getini("file_contract") else None,
+    )
     config.pluginmanager.register(plugin, _KEY)
     plugin.install()
 
@@ -119,15 +146,31 @@ def _name(cls) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
 
+def _file_fault(module) -> str | None:
+    """Say why a Module does not come back equal from a file, or return None."""
+    try:
+        found = files.difference(module, files._copied(module))
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return f"comes back with a difference at {found}" if found else None
+
+
 class LeafContract:
     """Refuses leaf-rule violations and records them by test and by class field."""
 
-    def __init__(self, packages: frozenset[str], report_path: str | None):
+    def __init__(
+        self,
+        packages: frozenset[str],
+        report_path: str | None,
+        file_exempt: list[str] | None = None,
+    ):
         """Start an empty record.
 
         Args:
             packages: Top-level packages of the library under test.
             report_path: Where to write the JSON report, or None.
+            file_exempt: Import names of the classes that no file has to hold. None
+                sends nothing through a file.
         """
         self.packages = packages
         self.report_path = report_path
@@ -137,6 +180,11 @@ class LeafContract:
         self.errors = Counter()
         self.seen = Counter()
         self.constructed = set()
+        self.file_exempt = file_exempt
+        self.kinds = set()  # what has been sent through a file, or waits for it
+        self.waiting = []
+        self.unstorable = {}
+        self._filing = False
         self._previous = None
         self._installed = False
 
@@ -172,6 +220,8 @@ class LeafContract:
         Raises:
             LeafContractError: If a field breaks the leaf rule.
         """
+        if self._filing:
+            return  # an object that a file made to ask the class about its values
         try:
             if not is_owned(module, self.packages):
                 return
@@ -190,6 +240,37 @@ class LeafContract:
         if found:
             lines = "\n".join("  " + " ".join(map(str, entry[1:])) for entry in found)
             raise LeafContractError(f"{found[0][0]} breaks the leaf rule:\n{lines}")
+        self._keep(module)
+
+    def _keep(self, module) -> None:
+        """Keep the first object of a kind until its test ends, to send it to a file.
+
+        An object is still under construction here, and the test may be inside a trace.
+        """
+        cls = type(module)
+        if self.file_exempt is None or _package(cls) not in self.packages:
+            return
+        types = (type(getattr(module, f.name)) for f in dataclasses.fields(cls))
+        kind = (cls, *types)
+        if kind not in self.kinds and is_concrete(module):
+            self.kinds.add(kind)
+            self.waiting.append(module)
+
+    def _file_all(self) -> list[str]:
+        """Send what waits through a file and return a line for each failure."""
+        waiting, self.waiting = self.waiting, []
+        faults = []
+        self._filing = True
+        try:
+            for module in waiting:
+                name = files._class_name(type(module))
+                fault = None if name in self.file_exempt else _file_fault(module)
+                if fault:
+                    self.unstorable[name] = fault
+                    faults.append(f"{name}: {fault}")
+        finally:
+            self._filing = False
+        return faults
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_protocol(self, item, nextitem) -> Iterator[None]:
@@ -226,6 +307,12 @@ class LeafContract:
             report.longrepr = (
                 "leaf contract: a Module was built with a refused leaf\n"
                 + ("\n".join(" ".join(map(str, entry)) for entry in sorted(set(fresh))))
+            )
+        faults = self._file_all()
+        if faults and report.passed:
+            report.outcome = "failed"
+            report.longrepr = "file contract: a Module cannot be stored\n" + "\n".join(
+                faults
             )
         return report
 
@@ -266,6 +353,7 @@ class LeafContract:
             "constructed": sorted(map(_name, self.constructed)),
             "unconstructed": self.unconstructed(),
             "errors": dict(self.errors),
+            "unstorable": self.unstorable,
         }
         Path(path).write_text(json.dumps(report, indent=1))
 
@@ -289,3 +377,8 @@ class LeafContract:
             write(f"  {cls}{path}: {kind} {dtype} ({reason}) x{count}")
         for error, count in self.errors.items():
             write(f"  check failed: {error} x{count}")
+        if self.file_exempt is not None:
+            write(
+                f"{len(self.kinds)} kinds of Module sent through a file, "
+                f"{len(self.unstorable)} classes cannot be stored"
+            )
