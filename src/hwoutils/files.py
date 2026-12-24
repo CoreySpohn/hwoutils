@@ -135,7 +135,7 @@ def _is_open(module: str) -> bool:
 def _name(x: Any) -> str | None:
     """Return the import name that gives this very object back, or None."""
     module, path = getattr(x, "__module__", None), getattr(x, "__qualname__", None)
-    if type(module) is not str or type(path) is not str or "<" in path:
+    if type(module) is not str or type(path) is not str:
         return None
     try:
         return f"{module}:{path}" if _find(f"{module}:{path}") is x else None

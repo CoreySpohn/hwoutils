@@ -177,6 +177,10 @@ def test_what_has_no_form_is_refused_with_its_place(path):
     class Local(eqx.Module):
         x: int
 
+    def other(x):
+        return x
+
+    other.__module__, other.__qualname__ = "jax.numpy", "exp"  # a name that is taken
     loop = []
     loop.append(loop)
     save(path, "as it was")
@@ -187,11 +191,12 @@ def test_what_has_no_form_is_refused_with_its_place(path):
         "d": np.array([object()]),
         "e": loop,
         "f": np.ma.array([1.0]),
+        "g": other,
     }
     with pytest.raises(FileError) as error:
         save(path, bad)
     places = ("[a][1].curve", "[b][0]", "[b][1]", "[b][2]", "[b][3]")
-    for place in (*places, "[c]", "[d]", "[e][0]", "[f]"):
+    for place in (*places, "[c]", "[d]", "[e][0]", "[f]", "[g]"):
         assert f"\n  {place}: " in str(error.value)
     with pytest.raises(FileError, match="outside jit"):
         jax.jit(lambda x: save(path, {"x": x}))(1.0)
@@ -286,7 +291,12 @@ def test_a_file_runs_no_code_and_imports_no_stranger(path, tmp_path, monkeypatch
     save(path, jnp.exp)
     with zipfile.ZipFile(path) as archive:
         header = json.loads(archive.read("tree.json"))
-    for name in ("stranger:run", "os:system", "builtins:eval", "numpy:lib.format.os"):
+    for name in (
+        "stranger:run",
+        "os:system",
+        "builtins:eval",
+        "hwoutils.files:os.system",
+    ):
         header["tree"] = {"import": name}
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("tree.json", json.dumps(header))
