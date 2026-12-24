@@ -76,8 +76,13 @@ SUSPECT = 1 << 20
 HIDDEN = 1 << 21
 # coronagraphoto: a planet is not seen in time, wherever it is
 TOO_FAINT = 1 << 22
+# coronagraphoto: what stays of the starlight is stated as a share of it, and the model
+# has next to none, so nothing stays
+FLOOR_LEFT_OUT = 1 << 23
 # coronagraphoto: the record itself says that it is bad
 REJECTED = 1 << 24
+# chargedup: more electrons come to a pixel in one frame than it can hold
+SATURATED = 1 << 25
 
 _NAMES = {
     word.bit_length() - 1: name
