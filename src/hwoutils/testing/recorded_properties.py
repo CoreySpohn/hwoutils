@@ -15,7 +15,6 @@ Pytest loads it through the installed entry point. Use
 unavailable.
 """
 
-import jax
 import pytest
 
 
@@ -27,10 +26,14 @@ def _builtin(value):
 
     Returns:
         The value itself, or its ``tolist()`` form for NumPy and JAX scalars
-        and arrays.
+        and arrays, also inside lists, tuples and dicts.
     """
     if hasattr(value, "tolist") and hasattr(value, "dtype"):
         return value.tolist()
+    if type(value) in (list, tuple):
+        return type(value)(map(_builtin, value))
+    if type(value) is dict:
+        return {key: _builtin(item) for key, item in value.items()}
     return value
 
 
@@ -47,5 +50,5 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     report = outcome.get_result()
     report.user_properties = [
-        (key, jax.tree.map(_builtin, value)) for key, value in report.user_properties
+        (key, _builtin(value)) for key, value in report.user_properties
     ]

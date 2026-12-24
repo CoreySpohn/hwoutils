@@ -61,7 +61,7 @@ def test_numpy_values_are_coerced(pytester, monkeypatch, xdist):
         def test_a(record_property):
             record_property("scalar", np.float64(1.5))
             record_property("array", np.arange(3))
-            record_property("nested", {"a": [np.arange(2)]})
+            record_property("nested", {"a": [np.arange(2)], 1: "keys of two types"})
 
         def test_b():
             pass
@@ -76,7 +76,8 @@ def test_numpy_values_are_coerced(pytester, monkeypatch, xdist):
     props = [p for line in first for p in json.loads(line)]
     assert ["scalar", "float", 1.5] in props
     assert ["array", "list", [0, 1, 2]] in props
-    assert ["nested", "dict", {"a": [[0, 1]]}] in props
+    nested = {"a": [[0, 1]], "1": "keys of two types"}
+    assert ["nested", "dict", nested] in props
 
 
 def test_plain_values_pass_unchanged(pytester, monkeypatch):
