@@ -200,7 +200,7 @@ set_platform("cpu")
 
 # Now safe to import JAX-based libraries and do work
 import jax.numpy as jnp
-from yippy import Coronagraph
+from yippy import open_yip
 from orbix import ...
 ```
 
