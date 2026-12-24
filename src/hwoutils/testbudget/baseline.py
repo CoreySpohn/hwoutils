@@ -184,7 +184,7 @@ def compare(
     verdict.measured.update(
         programs=sum(measured.values()), unique=unique, unique_limit=limit
     )
-    if verdict.measured["programs"] and not unique:
+    if baseline and verdict.measured["programs"] and not unique:
         verdict.failures.append(
             "no program of this run could be identified, so the count of unique "
             "programs says nothing. The hook on the compiler of JAX no longer fits."

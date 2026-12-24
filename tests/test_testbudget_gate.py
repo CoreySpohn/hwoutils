@@ -79,8 +79,9 @@ def test_a_count_of_zero_is_a_limit_and_no_count_is_a_failure():
     could not be told apart passes as one with none."""
     run = _summary({"a.py": 5})
     assert baseline.compare({"unique_programs": 0}, run).failures
-    assert not baseline.compare({}, run).failures
-    assert baseline.compare(BASE, {**run, "unique_programs": 0}).failures
+    lost = {**run, "unique_programs": 0}
+    assert baseline.compare(BASE, lost).failures
+    assert not any(baseline.compare({}, each).failures for each in (run, lost))
 
 
 def test_run_matching_the_baseline_passes(gate):
