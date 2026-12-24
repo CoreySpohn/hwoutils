@@ -201,9 +201,7 @@ def _array_digest_by_hand(array):
     shape = _framed(b"shape", *(size.to_bytes(8, "big") for size in array.shape))
     named = (dtype.str.encode(), str(dtype.descr).encode(), dtype.name.encode())
     descriptor = _framed(b"array", b"", *named, shape, b"\0")
-    content = _framed(
-        b"content", descriptor, hashlib.sha256(array.tobytes()).digest()
-    )
+    content = _framed(b"content", descriptor, hashlib.sha256(array.tobytes()).digest())
     tree = _framed(b"tree", descriptor, _framed(b"leaf", b"", content))
     preimage = _framed(b"hwoutils.tree.v2", b"", b"full", tree)
     return f"tree:v2:full:sha256:{hashlib.sha256(preimage).hexdigest()}"
@@ -454,15 +452,16 @@ def test_a_digest_of_the_older_form_is_refused_by_name():
     differ are a plain mismatch, and the older one equals itself.
     """
     tree = {"flux": np.ones(2)}
-    new = prov.build_stamps(a=1.0) + (("star", prov.stamp_tree(tree)),)
-    old = prov.build_stamps(a=1.0) + (("star", f"tree:1:sha256:{'ab' * 32}"),)
-    other = new[:1] + (("star", prov.stamp_tree({"flux": np.zeros(2)})),)
+    same = ("a", "f64:0x1.0000000000000p+0")
+    new = (same, ("star", prov.stamp_tree(tree)))
+    old = (same, ("star", f"tree:1:sha256:{'ab' * 32}"))
+    other = (same, ("star", prov.stamp_tree({"flux": np.zeros(2)})))
     labels = ("a", "star")
     text = partial(prov.check_stamps, what="sources", labels=labels)
     words = partial(prov.check_stamp_words, what="sources", labels=labels)
     for check, pack in ((text, tuple), (words, prov.stamp_words)):
         assert check(pack(old), pack(old)) == check(pack(new), pack(new)) == ()
-        with pytest.raises(prov.StampMismatchError, match="star.*older form"):
+        with pytest.raises(prov.StampMismatchError, match=r"star.*older form"):
             check(pack(old), pack(new))
         with pytest.raises(prov.StampMismatchError) as plain:
             check(pack(other), pack(new))

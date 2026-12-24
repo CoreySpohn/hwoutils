@@ -45,18 +45,21 @@ pip install hwoutils
 
 ## Quick Start
 
-This example requires a user-provided PSF array, `psf`.
+This example requires a user-provided PSF array, `psf`, and
+[optixstuff](https://github.com/CoreySpohn/optixstuff), which owns images on pixel grids.
 
 ```python notest
 from hwoutils import constants as const
 from hwoutils import conversions as conv
-from hwoutils.transforms import resample_flux
+from optixstuff.grids import Image, Measure, PixelGrid, resample
 
 # Convert 5 arcsec to lambda/D for a 6m telescope at 550nm
 sep_lod = conv.arcsec_to_lambda_d(5.0, 550.0, 6.0)
 
-# Smooth PSF resampling, scaled by the target pixel area
-resampled = resample_flux(psf, pixscale_src=0.01, pixscale_tgt=0.1, shape_tgt=(64, 64))
+# Resample a PSF onto pixels ten times as large. The sum of the light stays the same
+fine = PixelGrid.regular(psf.shape, 0.01, "arcsec")
+image = Image(psf, fine, (), Measure.integral(), "flux", "cubic")
+resampled = resample(image, PixelGrid.regular((64, 64), 0.1, "arcsec")).data
 ```
 
 ## Test budget guard

@@ -76,11 +76,9 @@ import os
 from hwoutils import precision, jax_config
 assert precision.enable_x64 is jax_config.enable_x64
 assert precision.float_dtype is jax_config.float_dtype
-assert precision.dtype_tag is jax_config.dtype_tag
 for flag in (True, False):
     jax_config.enable_x64(flag)
     assert precision.float_dtype().itemsize == (8 if flag else 4)
-    assert precision.dtype_tag() == ("f64" if flag else "f32")
 os.environ["JAX_ENABLE_X64"] = "1"
 jax_config.enable_x64(False)
 assert precision.float_dtype().itemsize == 8

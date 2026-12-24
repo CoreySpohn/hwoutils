@@ -7,7 +7,8 @@ Choose the operation according to what the samples mean:
 | `map_coordinates` | Point samples reconstructed with nearest, linear, or Keys cubic interpolation | No pixel integration |
 | `kernels.kaiser_sinc` | Weights of band-limited samples for a read between them: a sinc under a Kaiser window | The weights of one read add to 1 only to the error of the kernel. Divide by their sum for an exact total |
 | `correlate_separable` | Image samples weighted by centered row and column kernels | Unit-sum kernels preserve total flux with periodic padding, or with zero padding when the filtered support fits inside the frame |
-| `resample_flux` | Surface brightness sampled at target pixel centers, then scaled by target area | Approximate target-pixel flux; not strictly conservative |
+| `optixstuff.grids.resample` | An optixstuff `Image` read on another `PixelGrid`, also a turned one | Smooth where pixels get smaller. Keeps the sum where they get larger or are turned |
+| `resample_flux` | Surface brightness sampled at target pixel centers, then scaled by target area | For smaller pixels only. It loses light where they get larger or are turned |
 | `optixstuff.grids.integrate_footprints` | Piecewise-constant density on an optixstuff `PixelGrid`; it lives in optixstuff | Sums covered source flux within each target cell |
 | `rotate_image` | Periodic Fourier interpolation on a zero-padded grid | Finite-grid, Nyquist, and cropping errors require convergence checks |
 
@@ -38,6 +39,11 @@ Cubic interpolation has negative lobes. Clipping negative values changes the
 integral and should be an explicit downstream decision.
 
 ## Smooth resampling versus pixel integration
+
+Use `optixstuff.grids.resample` for the light of an image. `resample_flux` is the older
+form. For smaller pixels both give the same numbers. For pixels 1.5 times as large, or
+turned by 30 degrees at the same size, `resample_flux` differs by 2 to 3 percent of the
+peak of a source 2 pixels wide.
 
 `resample_flux` centers both grids geometrically and performs inverse affine
 mapping for scaling and rotation. Its output equals interpolation of the

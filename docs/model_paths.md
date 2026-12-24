@@ -31,7 +31,7 @@ assert float(moved["jwst"]["f444w"][0]) == 1.0
 import equinox as eqx
 import jax
 from hwoutils.leaves import as_float_leaf
-from hwoutils.model_paths import assign_many, canonical_path, resolve
+from hwoutils.model_paths import assign, canonical_path, resolve
 
 
 class Shift(eqx.Module):
@@ -58,23 +58,14 @@ path = "stages[mask].op.shift"
 assert float(resolve(optics, path)) == 2.0
 assert canonical_path(optics, path) == "stages[1].op.shift"
 
-changed = assign_many(optics, {"stages[0].op.shift": 5.0, path: 6.0}, convert=True)
-assert float(resolve(changed, "stages[entrance].op.shift")) == 5.0
-assert float(resolve(changed, path)) == 6.0
-
-try:
-    assign_many(optics, {path: 5.0, "stages[1].op.shift": 6.0})
-except ValueError as error:
-    assert path in str(error) and "stages[1].op.shift" in str(error)
-else:
-    raise AssertionError("both paths select the same node")
+changed = assign(optics, path, 6.0, convert=True)
+assert float(resolve(changed, "stages[1].op.shift")) == 6.0
 ```
 
 | Function | Use |
 |---|---|
 | `canonical_path` | Resolve names and numeric aliases to plain indices before comparing paths. |
 | `assign` | Replace one node, with optional field conversion. Use `None` to clear an optional slot. |
-| `assign_many` | Replace disjoint nodes together using the original model for all lookups. |
 
 A model is an Equinox module, often nested. Here a star and a tuple of planets stand in for
 the scene of a real fit.

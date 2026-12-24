@@ -12,9 +12,7 @@ import pytest
 from hwoutils.leaves import as_float_leaf
 from hwoutils.model_paths import (
     ancestors,
-    apply_writes,
     assign,
-    assign_many,
     canonical_path,
     join,
     paths_overlap,
@@ -209,14 +207,13 @@ def test_an_entry_of_a_mapping_is_replaced_alone(named_model):
     """Fails if a write into a mapping is lost, reaches another entry or adds one."""
     model = _Model(planets=(), names={"a": named_model, "b": named_model})
     path = "names[a].stages[mask].op.shift"
-    new = assign_many(model, {path: 5.0, "names[b]": None}, convert=True)
-    assert resolve(new, path) == 5.0 and new.names["b"] is None
+    new = assign(model, path, 5.0, convert=True)
+    assert resolve(new, path) == 5.0 and new.names["b"] is named_model
+    assert assign(new, "names[b]", None).names["b"] is None
     assert list(new.names) == ["a", "b"]
     assert resolve(model, path) == 2.0 and model.names["b"] is named_model
     with pytest.raises(ValueError, match="no key 'c'"):
         assign(model, "names[c]", 1.0)
-    with pytest.raises(ValueError, match="overlap"):
-        assign_many(model, {"names[a]": 1.0, path: 2.0})
 
 
 def test_assign_preserves_raw_values_and_applies_an_opt_in_field_converter(
@@ -246,89 +243,6 @@ def test_assign_populates_and_clears_a_structural_none(named_model):
     assert populated.optional is value and populated.spare is None
     assert populated.stages[1].op.shift is value
     assert eqx.tree_equal(assign(populated, "optional", None), named_model)
-
-
-def test_assign_many_validates_and_updates_against_the_original_tree(named_model):
-    """Fails if aliases overlap or one write changes another write's selector.
-
-    Truth: exact sequential parity for disjoint writes, explicit original
-    indices for interacting names, and exact overlap and atomicity contracts.
-    """
-    model = named_model
-    first, second = "stages[clear].op.shift", "stages[mask].op.shift"
-    assert eqx.tree_equal(
-        assign_many(model, {first: 11.0, second: 12.0}),
-        assign(assign(model, first, 11.0), second, 12.0),
-    )
-    assert assign_many(model, {}) is model
-    assert assign_many(model, {"": 13.0}) == 13.0
-    converted = assign_many(model, {first: 11.0, "optional": 12.0}, convert=True)
-    assert resolve(converted, first).dtype == resolve(model, first).dtype
-    assert converted.optional == 12.0 and converted.spare is None
-    for a, b in (
-        ("stages[1]", "stages[mask]"),
-        ("stages[01]", "stages[1]"),
-        ("stages[mask]", second),
-        ("", first),
-    ):
-        with pytest.raises(ValueError) as error:
-            assign_many(model, {a: 1.0, b: 2.0})
-        assert repr(a) in str(error.value) and repr(b) in str(error.value)
-
-    original = resolve(model, first)
-    with pytest.raises(ValueError, match=re.escape("stages[]")):
-        assign_many(model, {first: 11.0, "stages[]": 12.0})
-    assert resolve(model, first) is original
-
-    # This replacement introduces a second "mask"; the original selects index 1.
-    replacement = _Stage("mask", model.stages[0].op)
-    result = assign_many(model, {"stages[0]": replacement, second: 12.0})
-    assert eqx.tree_equal(result.stages[0], replacement)
-    assert result.stages[1].op.shift == 12.0
-
-
-def test_atomic_writes(named_model):
-    """Fails if aliases, scope escapes or insertion order permit an overwrite."""
-    model = named_model
-    scope = ("stages[mask].op", "optional")
-    write = "stages[1].op.shift"
-
-    def apply(writes):
-        return apply_writes(model, writes, scope=scope, conversion="prepared")
-
-    assert apply({}) is model
-    assert apply_writes(model, {"": None}, scope=("",), conversion="prepared") is None
-    left = apply({write: 4.0, "optional": 5})
-    right = apply({"optional": 5, write: 4.0})
-    assert eqx.tree_equal(left, right)
-    assert resolve(left, write) == 4 and left.optional == 5 and left.spare is None
-    for other in ("stages[mask].op.shift", "stages[mask].op"):
-        for a, b in ((write, other), (other, write)):
-            with pytest.raises(ValueError, match="overlap"):
-                apply({a: 1, b: 2})
-    for escaped in ("stages[1]", "stages[mask_extra].op"):
-        with pytest.raises(ValueError, match="outside"):
-            apply({escaped: 1})
-
-
-def test_destination_conversion(named_model, precision):
-    """Fails if subtree writes widen existing leaves or lose a fit derivative."""
-    node = {"real": jnp.float32(1), "nested": (jnp.complex64(1j),)}
-    model = assign(named_model, "optional", node)
-
-    def replace(x):
-        value = {"nested": (x * 1j,), "real": x, "new": 2.0}
-        return apply_writes(
-            model, {"optional": value}, scope=("optional",), conversion="destination"
-        ).optional
-
-    x = jnp.asarray(3, dtype=precision)
-    result, tangent = jax.jvp(replace, (x,), (jnp.ones_like(x),))
-    assert result["nested"][0].dtype == jnp.complex64
-    assert result["real"].dtype == jnp.float32
-    assert result["new"].dtype == precision
-    assert tangent["nested"][0] == 1j and tangent["real"] == 1
-    assert tangent["new"] == 0
 
 
 class _Star(eqx.Module):

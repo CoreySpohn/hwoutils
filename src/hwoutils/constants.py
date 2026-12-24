@@ -46,7 +46,6 @@ J2erg = 1e7  # Joules to ergs
 nm2m = 1e-9
 m2nm = 1e9
 um2m = 1e-6
-m2um = 1e6
 nm2um = 1e-3
 um2nm = 1e3
 nm2cm = 1e-7
@@ -58,12 +57,10 @@ cm2nm = 1e7
 AU2m = 1.495978707e11
 m2AU = 6.684587122268445e-12
 pc2m = 3.085677581491367e16
-m2pc = 1.0 / pc2m
 pc2AU = 2.062648062470964e05
 Rearth2m = 6.3781e6  # Astropy/IAU default (equatorial)
 Rearth2AU = Rearth2m * m2AU
 Rsun2m = 6.957e8  # IAU 2015 nominal solar radius (Resolution B3)
-Rsun2AU = Rsun2m * m2AU
 
 # ---------------------------------------------------------------------------
 # Mass conversions
@@ -88,14 +85,11 @@ rad2deg = 180.0 / math.pi
 # ---------------------------------------------------------------------------
 yr2d = 365.25  # Julian year
 yr2s = yr2d * 86400.0
-s2yr = 1.0 / yr2s
 d2s = 86400.0
-s2d = 1.157407407407407e-05
 J2000_JD = 2451545.0
 MJD_ZERO_JD = 2400000.5  # JD origin of Modified Julian Date
 
 # ---------------------------------------------------------------------------
 # Area conversions
 # ---------------------------------------------------------------------------
-m22cm2 = 1e4
 cm22m2 = 1e-4

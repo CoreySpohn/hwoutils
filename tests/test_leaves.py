@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from hwoutils import PrecisionError, like, precision_of
-from hwoutils.jax_config import dtype_tag, float_dtype
+from hwoutils.jax_config import float_dtype
 from hwoutils.leaves import (
     HostGrid,
     HostTable,
@@ -87,9 +87,8 @@ def _strong(x, dtype):
 
 
 def test_float_dtype_follows_lane(precision):
-    """The default dtype and cache tag agree with the selected lane."""
+    """The default dtype agrees with the selected lane."""
     assert float_dtype() == precision
-    assert dtype_tag() == ("f64" if precision == np.float64 else "f32")
 
 
 def test_as_float_leaf_is_strong_and_active(precision):
@@ -359,8 +358,8 @@ def test_a_check_and_a_refusal_enter_the_same_modules(package):
     assert [v.path for v in check_tree(Held(law))] == [".value.value"]
     with pytest.raises(TypeError, match=r"\.value\.value: ndarray float64"):
         require_tree(Held(law))
-    for check in (check_tree(Held(law), foreign=[package]), check_tree(Held(ForeignInterpolator(jnp.ones(2), True)))):
-        assert check == ()
+    assert check_tree(Held(law), foreign=[package]) == ()
+    assert check_tree(Held(ForeignInterpolator(jnp.ones(2), True))) == ()
 
 
 def test_host_grid_identity():

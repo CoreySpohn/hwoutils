@@ -1105,11 +1105,6 @@ class HostGrid(HostTable):
         """
         return type(self), (self._values,)
 
-    @property
-    def digest(self) -> str:
-        """The first 16 hex digits of the SHA-256 of the float64 values."""
-        return self._sha.hex()[:16]
-
     def array(self, dtype: Any = None) -> jax.Array:
         """Return the values as a JAX constant, by default in the active dtype.
 

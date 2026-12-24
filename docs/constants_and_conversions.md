@@ -30,10 +30,10 @@ they hold, and each name states its unit in its form:
 | Mathematical | `two_pi`, `GAUSSIAN_FWHM_FACTOR` |
 | Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `G`, `Jy` |
 | Photometric zero points | `AB_ZERO_POINT_JY`, `JOHNSON_V_VEGA_ZERO_POINT_JY` |
-| Length | `nm2m`, `m2nm`, `um2m`, `m2um`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m` |
+| Length | `nm2m`, `m2nm`, `um2m`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m` |
 | Mass | `Msun2kg`, `Mearth2kg`, `Mjup2kg`, `GM_SUN_AU3_PER_D2` |
 | Angle | `rad2arcsec`, `arcsec2rad`, `mas2arcsec`, `arcsec2mas`, `deg2rad`, `rad2deg` |
-| Time | `d2s`, `s2d`, `yr2d`, `yr2s`, `s2yr`, `J2000_JD`, `MJD_ZERO_JD` |
+| Time | `d2s`, `yr2d`, `yr2s`, `J2000_JD`, `MJD_ZERO_JD` |
 
 A name such as `AU2m` reads "AU to metres": multiply a length in AU by it to get
 metres.
@@ -102,22 +102,3 @@ raises, instead of treating the two scales as one.
 `seconds_between(epoch, start)` counts from one to another across scales, leap
 seconds included. Both are in `hwoutils.epoch` and need astropy, which
 `pip install "hwoutils[dates]"` brings.
-
-Use `elapsed_seconds` from the JAX extra to convert times in days to seconds
-from a Python float origin. A nonzero origin requires double-precision
-subtraction, so absolute float32 times raise `PrecisionError`. If the
-original times are on the host, form the elapsed seconds there from those values. For traced absolute times, enable x64 and
-supply the original times in float64. A zero origin keeps the available
-precision of an explicit float32 or float64 input.
-
-```python
-import numpy as np
-from hwoutils import elapsed_seconds
-from hwoutils.constants import s2d
-
-origin_d = 2461000.5
-elapsed_s = elapsed_seconds([origin_d, origin_d + s2d], origin_d=origin_d)
-# A float64 Julian date at this magnitude has a spacing of about 40 microseconds.
-assert elapsed_s[0] == 0.0
-assert abs(elapsed_s[1] - 1.0) <= np.spacing(origin_d) / s2d
-```

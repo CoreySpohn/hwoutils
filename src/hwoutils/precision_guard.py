@@ -22,7 +22,6 @@ import sys
 import tokenize
 from pathlib import Path
 
-WAIVER = "precision-ok:"
 WAIVER_FORM = "# precision-ok: PREC-<n> <condition>"
 _WAIVER_COMMENT = re.compile(r"#\s*precision-ok\b")
 _WAIVER_PARSED = re.compile(r"#\s*precision-ok:\s*(PREC-\d+)\s+(\S.*)")
