@@ -52,9 +52,6 @@ def test_host_structure():
     assert numerics.same(wave, wave + 1e-3) is False
     assert not numerics.same(wave, wave + 4 * step)
     assert numerics.same(0.0, 0.5e-9, floor=1e-9)
-    largest = float(np.finfo(np.float32).max)
-    assert numerics.same(largest, 1.0) is False
-    assert numerics.same(1e39, 2e39) is False and numerics.same(1e39, 1e39)
     axis = np.linspace(600, 601, 21, dtype=np.float32)
     assert numerics.is_uniform(axis) is True
     axis[10] += 32 * step

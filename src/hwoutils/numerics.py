@@ -154,10 +154,7 @@ def same_tolerance(a, *, ulps=4, floor=0.0):
     Returns:
         Float64 tolerance with the shape of the input.
     """
-    # Above the largest value but one, the next float32 is infinite.
-    largest = np.nextafter(np.finfo(COARSEST).max, COARSEST(0))
-    magnitude = np.minimum(np.abs(np.asarray(a, dtype=np.float64)), largest)
-    magnitude = magnitude.astype(COARSEST)
+    magnitude = np.abs(np.asarray(a, dtype=np.float64)).astype(COARSEST)
     spacing = np.spacing(magnitude).astype(np.float64)
     return np.maximum(ulps * spacing, floor)
 

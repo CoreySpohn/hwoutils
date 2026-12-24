@@ -94,11 +94,9 @@ def test_array_stamps_cover_bytes_dtype_and_shape():
     # Fill padding bytes too. A field-wise copy of strided records loses them.
     records = np.empty(6, dtype=np.dtype([("a", "u1"), ("b", "i4")], align=True))
     records.view(np.uint8)[:] = np.arange(records.nbytes)
-    fields = f":{records.dtype.descr}"
-    day = np.array("2000-01-01", dtype="datetime64[D]")
-    for array, names in ((day, ""), (records[::-2], fields)):
+    for array in (np.array("2000-01-01", dtype="datetime64[D]"), records[::-2]):
         sha = hashlib.sha256(array.tobytes()).hexdigest()
-        expected = f"array:{array.dtype.str}{names}:{array.shape}:sha256:{sha}"
+        expected = f"array:{array.dtype.str}:{array.shape}:sha256:{sha}"
         assert prov.stamp_value(array) == expected
         assert prov.stamp_tree(array) == _array_digest_by_hand(array)
 

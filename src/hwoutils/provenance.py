@@ -102,12 +102,10 @@ def stamp_value(value: object, *, label: str = "") -> str:
         return f"grid:{len(value.values)}:sha256:{value._sha.hex()}"
     if isinstance(value, (np.ndarray, jax.Array)) and not is_traced(value):
         array = np.asarray(value)
-        dtype = array.dtype
-        if dtype.hasobject:  # its bytes are addresses, which change from run to run
+        if array.dtype.hasobject:  # its bytes are addresses, which change with the run
             raise TypeError(f"unsupported build fact for {label!r}: array of objects")
         digest = sha256(_array_buffer(array)).hexdigest()
-        names = "" if dtype.names is None else f":{dtype.descr}"
-        return f"array:{dtype.str}{names}:{array.shape}:sha256:{digest}"
+        return f"array:{array.dtype.str}:{array.shape}:sha256:{digest}"
     if isinstance(value, tuple):
         items = (stamp_value(item, label=label) for item in value)
         encoded = ",".join(f"{len(item)}:{item}" for item in items)

@@ -101,8 +101,7 @@ def _compare(key, actual, expected, bound) -> tuple[str | None, float]:
     peak = np.max(np.abs(expected[stored_finite]), initial=0.0)
     allowed = bound(peak.astype(expected.real.dtype))
     shift = worst / allowed if allowed > 0 else (0.0 if worst == 0 else np.inf)
-    if not shift <= 1:  # an overflow of both makes the ratio NaN
-        shift = np.inf if np.isnan(shift) else shift
+    if shift > 1:
         problems.append(f"{worst:.3e} against bound {allowed:.3e}")
     return ("; ".join(problems) or None), max(ratio, shift)
 

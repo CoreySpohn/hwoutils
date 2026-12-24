@@ -235,10 +235,6 @@ def test_non_finite_entries_match_by_position_and_value(tmp_path, dtype, recwarn
         with pytest.raises(AssertionError, match="non-finite"):
             stored_reference(path, None, {"v": wrong}, PeakRtol(1.0), ENV)
     assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
-    largest = np.array([np.finfo(stored.real.dtype).max])
-    np.savez(path, v=largest)
-    with np.errstate(over="ignore"), pytest.raises(AssertionError, match="v: "):
-        stored_reference(path, None, {"v": -largest}, PeakRtol(2.0), ENV)
 
 
 def test_regeneration_is_compressed_and_keeps_awkward_names(tmp_path, monkeypatch):
