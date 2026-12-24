@@ -84,3 +84,27 @@ def test_uniform_axis_degenerate_and_invalid_inputs():
         assert not numerics.is_uniform([value])
     with pytest.raises(ValueError, match="one-dimensional"):
         numerics.is_uniform([[1, 2]])
+
+
+def test_safe_roots_have_values_and_slopes_everywhere(precision):
+    """Fails if a slope at zero is not zero, or a square leaves the range of the dtype.
+
+    Truth: a 3, 4, 5 triangle at lengths whose squares are too small and too large for
+    the dtype, and the unit vector as its slope. The zero vector stands in the same
+    batch.
+    """
+    info = np.finfo(precision)
+    sizes = np.array([1, info.tiny, info.max / 8], dtype=precision)
+    x = np.zeros((4, 2), dtype=precision)
+    x[:3] = sizes[:, None] * np.array([3, 4], dtype=precision)
+    length, slope = jax.vmap(jax.value_and_grad(numerics.safe_norm))(jnp.asarray(x))
+    assert length.dtype == precision
+    np.testing.assert_allclose(length[:3] / sizes, 5, rtol=4 * info.eps)
+    np.testing.assert_allclose(slope[:3], [[0.6, 0.8]] * 3, rtol=4 * info.eps)
+    assert length[3] == 0 and not slope[3].any()
+    np.testing.assert_array_equal(numerics.safe_norm(x.T, axis=0), length)
+    assert numerics.safe_norm(jnp.array([jnp.inf, 1.0])) == jnp.inf
+
+    root = jax.vmap(jax.value_and_grad(numerics.safe_sqrt))
+    value, slope = root(jnp.array([0, 4], dtype=precision))
+    assert value.tolist() == [0, 2] and slope.tolist() == [0, 0.25]
