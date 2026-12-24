@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -82,6 +83,10 @@ for flag in (True, False):
 os.environ["JAX_ENABLE_X64"] = "1"
 jax_config.enable_x64(False)
 assert precision.float_dtype().itemsize == 8
+for word in ("0", "False"):
+    os.environ["JAX_ENABLE_X64"] = word
+    jax_config.enable_x64(False)
+    assert precision.float_dtype().itemsize == 4
 """
     env = os.environ.copy()
     env.pop("JAX_ENABLE_X64", None)
@@ -116,6 +121,9 @@ def test_host_build_target_rules():
         hwoutils.host_build(_wide_build, np.ones(2), dtype="float32", ref=jnp.ones(1))
     with pytest.raises(hwoutils.PrecisionError, match="no strong JAX"):
         hwoutils.host_build(_wide_build, np.ones(2), ref=np.ones(1))
+    foreign = eqx.nn.Linear(1, 1, key=jax.random.key(0), dtype=jnp.float32)
+    with pytest.raises(hwoutils.PrecisionError, match="no strong JAX"):
+        hwoutils.host_build(_wide_build, np.ones(2), ref=foreign)
     with pytest.raises(hwoutils.PrecisionError, match="float32 or float64"):
         hwoutils.host_build(_wide_build, np.ones(2), dtype="float16")
 
@@ -139,6 +147,8 @@ def test_host_build_without_target_returns_the_product_as_built():
 
 def test_host_build_casts_floating_leaves_only():
     """Fails if the product keeps the wide dtype or alters non-float leaves."""
+    half = jnp.ones(2, jnp.bfloat16)
+    assert hwoutils.host_build(lambda: half, dtype="float32").dtype == np.float32
     out = hwoutils.host_build(_wide_build, np.ones(2), dtype="float32")
     assert out["sum"].dtype == np.float32 and isinstance(out["sum"], jax.Array)
     assert out["host"].dtype == np.float32 and isinstance(out["host"], np.ndarray)

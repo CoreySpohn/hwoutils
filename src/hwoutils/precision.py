@@ -21,10 +21,12 @@ def enable_x64(use_x64: bool = True, *, use_env: bool = True) -> None:
 
     Args:
         use_x64: When True, JAX arrays use 64-bit precision.
-        use_env: Honor ``JAX_ENABLE_X64`` when ``use_x64`` is False.
+        use_env: Honor ``JAX_ENABLE_X64`` when ``use_x64`` is False. The words
+            that JAX reads as off (such as ``0`` and ``false``) are off here too.
     """
     if not use_x64 and use_env:
-        use_x64 = bool(os.getenv("JAX_ENABLE_X64", 0))
+        word = os.getenv("JAX_ENABLE_X64", "").lower()
+        use_x64 = word not in ("", "0", "n", "no", "f", "false", "off")
     jax.config.update("jax_enable_x64", use_x64)
 
 
@@ -54,27 +56,31 @@ def precision_of(tree) -> np.dtype:
     Raises:
         PrecisionError: If floating leaves have different real precisions.
     """
-    if isinstance(tree, jax.Array):
-        return _precision_of_leaves((tree,))
+    return _precision_of_leaves(_own_leaves(tree))
 
+
+def _own_leaves(tree) -> list:
+    """Return the leaves outside bulk fields and foreign Modules."""
+    if isinstance(tree, jax.Array):
+        return [tree]
     from hwoutils.leaves import _walk, is_foreign
 
     if is_foreign(tree):
-        return float_dtype()
+        return []
     leaves = _walk(tree, lambda module: not is_foreign(module), frozenset())
-    return _precision_of_leaves(leaf for _, leaf, bulk in leaves if not bulk)
+    return [leaf for _, leaf, bulk in leaves if not bulk]
 
 
 def _strong_array(x):
     return isinstance(x, jax.Array) and not getattr(x, "weak_type", False)
 
 
+def _strong_float(x):
+    return _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact)
+
+
 def _precision_of_leaves(leaves) -> np.dtype:
-    precisions = {
-        jnp.finfo(leaf.dtype).dtype
-        for leaf in leaves
-        if _strong_array(leaf) and jnp.issubdtype(leaf.dtype, jnp.inexact)
-    }
+    precisions = {jnp.finfo(leaf.dtype).dtype for leaf in leaves if _strong_float(leaf)}
     if len(precisions) > 1:
         raise PrecisionError(
             "Mixed floating precisions. Use canonical(tree, precision=...) "
@@ -194,8 +200,9 @@ def require_float64(what: str, *trees) -> None:
 
 
 def _is_float_leaf(x) -> bool:
-    return isinstance(x, np.ndarray | np.generic | jax.Array) and np.issubdtype(
-        x.dtype, np.inexact
+    # NumPy does not count bfloat16 and the other floats of JAX as inexact.
+    return isinstance(x, np.ndarray | np.generic | jax.Array) and jnp.issubdtype(
+        x.dtype, jnp.inexact
     )
 
 
@@ -210,7 +217,7 @@ def _cast_host_leaf(x, dtype: np.dtype):
         return _cast_inexact(x, x.dtype, target)
     with np.errstate(over="ignore", under="ignore"):
         out = np.asarray(x).astype(target)
-    if np.finfo(out.dtype).bits < np.finfo(x.dtype).bits:
+    if np.finfo(out.dtype).bits < jnp.finfo(x.dtype).bits:
         from hwoutils.leaves import _refuse_lossy_narrowing
 
         _refuse_lossy_narrowing(np.asarray(x), out, out.dtype)
@@ -241,8 +248,9 @@ def host_build(
         dtype: Real dtype (``float32`` or ``float64``) for the floating leaves
             of the product. Give at most one of ``dtype`` and ``ref``. A float64
             target also widens float32 leaves.
-        ref: Array or pytree holding a strong JAX floating leaf, whose
-            precision (``precision_of``) the product takes. With neither
+        ref: Array or pytree holding a strong JAX floating leaf outside bulk
+            fields and foreign Modules, whose precision (``precision_of``) the
+            product takes. With neither
             ``dtype`` nor ``ref`` there is no cast.
         what: Name of the build, used in error messages.
 
@@ -270,10 +278,7 @@ def host_build(
             "Build it before jit, vmap or grad and pass the product in."
         )
     if ref is not None:
-        if not any(
-            _strong_array(leaf) and jnp.issubdtype(leaf.dtype, jnp.inexact)
-            for leaf in jax.tree.leaves(ref)
-        ):
+        if not any(map(_strong_float, _own_leaves(ref))):
             raise PrecisionError(
                 f"{what}: ref has no strong JAX floating leaf, so it names no "
                 "precision. Pass dtype= or a JAX array."
