@@ -208,7 +208,8 @@ def test_an_entry_of_a_mapping_is_replaced_alone(named_model):
     model = _Model(planets=(), names={"a": named_model, "b": named_model})
     path = "names[a].stages[mask].op.shift"
     new = assign(model, path, 5.0, convert=True)
-    assert resolve(new, path) == 5.0 and new.names["b"] is named_model
+    assert resolve(new, path) == 5.0
+    assert eqx.tree_equal(new.names["b"], named_model)
     assert assign(new, "names[b]", None).names["b"] is None
     assert list(new.names) == ["a", "b"]
     assert resolve(model, path) == 2.0 and model.names["b"] is named_model

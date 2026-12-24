@@ -122,9 +122,9 @@ def interp_linear(
     elif (axis is not None or pointwise) and left is None and right is None:
         raise ValueError("Specify a tail policy for axis interpolation.")
     if axis is None and not pointwise:
-        x = jnp.asarray(x)
+        x, fp = jnp.asarray(x), jnp.asarray(fp)
         xp = xp if isinstance(xp, HostGrid) else jnp.asarray(xp)
-        if jnp.ndim(fp) != 1:
+        if fp.ndim != 1:
             raise ValueError("A table with several axes needs the axis of its knots.")
     return _interp_axis(x, xp, fp, axis or 0, pointwise, left, right)
 
