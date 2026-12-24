@@ -225,8 +225,13 @@ c = arrivals(key, mean)
 d = partial(jax.random.poisson, shape=(3,))
 e = poisson(key, mean)
 f = generator.poisson(mean)
+def g():
+    from numpy import random
+    return random.poisson(mean)
+def h():
+    return random.poisson(key, mean)
 """,
-            ["jax-poisson"] * 4,
+            ["jax-poisson"] * 5,
         ),
         (
             "src/example.py",
