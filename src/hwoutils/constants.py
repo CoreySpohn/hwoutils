@@ -11,6 +11,7 @@ import math
 # Mathematical constants
 # ---------------------------------------------------------------------------
 two_pi = 2 * math.pi
+log_sqrt_2pi = 0.5 * math.log(2 * math.pi)  # of the unit normal density
 GAUSSIAN_FWHM_FACTOR = 2 * math.sqrt(2 * math.log(2))  # sigma to FWHM
 
 # ---------------------------------------------------------------------------
@@ -20,6 +21,7 @@ h = 6.62607015e-34  # Planck constant [J*s]
 c = 299792458.0  # Speed of light [m/s]
 k_B = 1.380649e-23  # Boltzmann constant [J/K]
 sigma_SB = 5.6703744191844314e-08  # Stefan-Boltzmann constant [W*m^-2*K^-4]
+bar2dyn_cm2 = 1e6  # pressure
 
 # ---------------------------------------------------------------------------
 # Gravitational constant
@@ -50,6 +52,7 @@ nm2um = 1e-3
 um2nm = 1e3
 nm2cm = 1e-7
 cm2nm = 1e7
+PLANCK_C2_UM_K = h * c / (k_B * um2m)  # second radiation constant [um*K]
 
 # ---------------------------------------------------------------------------
 # Distance conversions
@@ -79,13 +82,16 @@ mas2arcsec = 1e-3
 arcsec2mas = 1e3
 deg2rad = math.pi / 180.0
 rad2deg = 180.0 / math.pi
+deg2arcsec = 3600.0
+arcmin2arcsec = 60.0
 
 # ---------------------------------------------------------------------------
 # Time conversions
 # ---------------------------------------------------------------------------
-yr2d = 365.25  # Julian year
-yr2s = yr2d * 86400.0
 d2s = 86400.0
+hour2s = 3600.0
+yr2d = 365.25  # Julian year
+yr2s = yr2d * d2s
 J2000_JD = 2451545.0
 MJD_ZERO_JD = 2400000.5  # JD origin of Modified Julian Date
 
