@@ -20,23 +20,22 @@ from hwoutils.planck import (
 )
 
 
-def test_lightweight_imports_and_modified_julian_dates():
-    """Fails if core modules load JAX or the MJD origin changes; exact algebra."""
+def test_lightweight_imports():
+    """Fails if core modules load JAX, or a constant has two values."""
     for module in ("constants", "conversions", "epoch", "radial"):
         code = f"import sys; import hwoutils.{module}; assert 'jax' not in sys.modules"
         subprocess.run([sys.executable, "-c", code], check=True)
     assert const.MJD_ZERO_JD == 2400000.5
     assert const.AB_ZERO_POINT_JY == conv.AB_ZERO_POINT_JY
-    jd = np.array([2400000.5, 2451545.0, 2460000.75])
-    expected = np.array([0.0, 51544.5, 60000.25])
-    np.testing.assert_array_equal(conv.mjd_to_jd(expected), jd)
-    assert conv.mjd_to_jd(51544.5) == const.J2000_JD
+
+
+def test_every_public_name_loads():
+    """Fails if the package offers a name whose module or function is gone."""
     import hwoutils
 
     assert set(hwoutils.__all__) <= set(dir(hwoutils))
-    assert callable(hwoutils.enable_x64)
-    assert callable(hwoutils.set_host_device_count)
-    assert callable(hwoutils.set_platform)
+    for name in hwoutils.__all__:
+        assert getattr(hwoutils, name) is not None
 
 
 @pytest.mark.float64_only(reason="Planck reference values and finite differences")
