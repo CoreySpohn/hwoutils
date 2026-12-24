@@ -75,7 +75,9 @@ refused.
 
 ## When a class has changed
 
-The file holds the fields of each class, and the version of the library that it came from:
+The file holds the fields of each class, and the version of the library that it came from. A
+library that runs from a git checkout adds its commit, because its version stays the same from
+commit to commit:
 
 ```python continuation
 print(origins(path))  # {'hwoutils.epoch:Epoch': 'hwoutils 3.1.0'}

@@ -5,6 +5,7 @@ import enum
 import functools
 import json
 import os
+import subprocess
 import sys
 import types
 import zipfile
@@ -138,6 +139,23 @@ def test_a_tree_comes_back_equal_to_the_last_bit(path):
     assert back["lenses"][0].curve is jnp.exp
 
 
+def test_a_file_names_the_commit_of_a_checkout(tmp_path):
+    """Fails if two commits of one checkout look alike, or if an installed package takes
+    the commit of the checkout that it lies in."""
+    package = tmp_path / "package.py"
+    package.write_text("a = 1")
+    run = functools.partial(subprocess.run, cwd=tmp_path, check=True)
+    who = ["-c", "user.name=a", "-c", "user.email=a@b.c", "-c", "commit.gpgsign=false"]
+    run(["git", "init", "-q"])
+    run(["git", *who, "commit", "-q", "--allow-empty", "-m", "first"])
+    assert files._commit(str(package)) is None
+    run(["git", "add", "package.py"])
+    run(["git", *who, "commit", "-q", "-m", "second"])
+    second = files._commit(str(package))
+    package.write_text("a = 2")
+    assert second and files._commit(str(package)) == f"{second}-dirty"
+
+
 def test_two_writes_of_one_tree_give_the_same_bytes(tmp_path):
     """Fails if the time or an address enters the file, so that no digest can hold."""
     save(tmp_path / "a", _tree())
@@ -218,7 +236,8 @@ def today(monkeypatch):
 def test_a_class_that_has_changed_is_refused_or_translated(path, today):
     """Fails if a file is read into a class that has other fields than were written."""
     save(path, {"lens": _lens(), "other": 1})
-    assert origins(path)[f"{HERE}:Lens"] == f"{HERE.partition('.')[0]} unknown"
+    package = HERE.partition(".")[0]
+    assert origins(path)[f"{HERE}:Lens"].startswith(f"{package} unknown")
 
     class Renamed(eqx.Module):
         focus_m: jax.Array

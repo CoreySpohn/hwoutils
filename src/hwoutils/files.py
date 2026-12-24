@@ -48,6 +48,7 @@ import math
 import os
 import platform
 import secrets
+import subprocess
 import sys
 import types
 import warnings
@@ -143,17 +144,39 @@ def _name(x: Any) -> str | None:
         return None
 
 
+@functools.cache
 def _version(package: str) -> str:
-    """Return the version of a top-level package, or "unknown"."""
+    """Return the version of a top-level package, with its commit if it is a checkout.
+
+    The version that a package states is written when it is installed, so in a checkout
+    it stays the same from commit to commit.
+    """
     if package == "builtins":
         return platform.python_version()
-    found = getattr(sys.modules.get(package), "__version__", "unknown")
-    if found != "unknown":
-        return str(found)
+    module = sys.modules.get(package)
+    version = getattr(module, "__version__", "unknown")
+    if version == "unknown":
+        with suppress(importlib.metadata.PackageNotFoundError):
+            version = importlib.metadata.version(package)
+    commit = _commit(getattr(module, "__file__", None))
+    return f"{version} at {commit}" if commit else str(version)
+
+
+def _commit(file: str | None) -> str | None:
+    """Return the commit of the checkout that tracks a file, or None."""
+    if file is None:
+        return None
+    folder, name = os.path.split(os.path.realpath(file))
+    git = functools.partial(
+        subprocess.run, cwd=folder, capture_output=True, text=True, check=True
+    )
     try:
-        return importlib.metadata.version(package)
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+        # A package that is only installed below a checkout is not part of it.
+        git(["git", "ls-files", "--error-unmatch", name])
+        found = git(["git", "describe", "--always", "--dirty", "--exclude=*"])
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return found.stdout.strip()
 
 
 def _top(name: str) -> str:
@@ -857,7 +880,9 @@ def origins(path: str | os.PathLike) -> dict[str, str]:
 
     Returns:
         The library and its version by import name, for example
-        ``{"optixstuff.grids:PixelGrid": "optixstuff 0.4.1"}``.
+        ``{"optixstuff.grids:PixelGrid": "optixstuff 0.4.1"}``. A library that ran
+        from a git checkout has its commit as well, as in ``"optixstuff 0.4.1 at
+        0f3ce4c"``, with ``-dirty`` if tracked files had changes.
     """
     with _opened(path) as (_, header):
         return {name: _origin(header, name) for name in header["names"]}
