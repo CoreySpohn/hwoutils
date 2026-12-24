@@ -18,11 +18,10 @@ import numpy as np
 import pytest
 
 from hwoutils import PrecisionError, like, precision_of
-from hwoutils.jax_config import dtype_tag, float_dtype
+from hwoutils.jax_config import float_dtype
 from hwoutils.leaves import (
     HostGrid,
     HostTable,
-    as_array_leaf,
     as_bulk_leaf,
     as_complex_leaf,
     as_float_leaf,
@@ -88,9 +87,8 @@ def _strong(x, dtype):
 
 
 def test_float_dtype_follows_lane(precision):
-    """The default dtype and cache tag agree with the selected lane."""
+    """The default dtype agrees with the selected lane."""
     assert float_dtype() == precision
-    assert dtype_tag() == ("f64" if precision == np.float64 else "f32")
 
 
 def test_as_float_leaf_is_strong_and_active(precision):
@@ -341,21 +339,27 @@ def test_foreign_modules_are_not_entered():
 
 
 def test_ownership_is_decided_by_the_mro():
-    """Exact count basis (test c, subclass boundary).
+    """A user's subclass of an owned abstract class is owned.
 
-    A user's subclass of an owned abstract class is owned, so the check
-    enters it inside an owned model and reports its NumPy leaf; a user Module
-    with no owned base is not entered by ``check_tree`` but is refused by
-    ``require_tree``. Fails if ownership is read from the class's own package.
+    Fails if ownership is read from the class's own package.
     """
-    sub = UserSubclass(np.ones(2))
-    assert is_owned(sub)
-    assert [v.path for v in check_tree(Held(sub))] == [".value.value"]
-    user = UserModule(np.ones(2))
-    assert not is_owned(user)
-    assert check_tree(Held(user)) == ()
+    assert is_owned(UserSubclass(1.0), {"skyscapes"})
+    assert not is_owned(UserModule(1.0), {"skyscapes"})
+
+
+@pytest.mark.parametrize("package", ["orbix", "priorities", "sinchole", "my_study"])
+def test_a_check_and_a_refusal_enter_the_same_modules(package):
+    """Both find a NumPy leaf inside a module of any package but a third party's.
+
+    Fails if one of them keeps a list of packages of its own: a law of a package that
+    the list does not name then passes with a leaf that the other refuses.
+    """
+    law = type("Law", (UserModule,), {"__module__": f"{package}._law"})(np.ones(2))
+    assert [v.path for v in check_tree(Held(law))] == [".value.value"]
     with pytest.raises(TypeError, match=r"\.value\.value: ndarray float64"):
-        require_tree(Held(user))
+        require_tree(Held(law))
+    assert check_tree(Held(law), foreign=[package]) == ()
+    assert check_tree(Held(ForeignInterpolator(jnp.ones(2), True))) == ()
 
 
 def test_host_grid_identity():
@@ -705,8 +709,7 @@ def test_as_float_leaf_refuses_overflow(precision):
 
 def test_equinox_partial_with_numpy_is_flagged():
     """Exact count basis. Fails if all of equinox is exempt: an ``eqx.Partial``
-    holding a NumPy array must be refused by ``require_tree`` (``check_tree``
-    enters owned modules only), while ``eqx.nn.Dropout`` and the wrappers
+    holding a NumPy array must be refused, while ``eqx.nn.Dropout`` and the wrappers
     ``eqx.filter_grad`` and ``eqx.filter_jit`` stay accepted."""
     held = Held(eqx.Partial(print, np.ones(2)))
     with pytest.raises(TypeError, match="ndarray"):
@@ -931,11 +934,14 @@ def test_require_range_names_the_argument_for_a_non_number(bad):
 
 def test_leaf_converters(precision):
     """Fails if an optional converter widens a pupil, loses masks or wraps counts."""
-    convert = optional(as_array_leaf)
+    convert = optional(as_leaf)
     assert convert(None) is None
     for dtype in (np.float32, np.complex64):
         pupil = jnp.ones(2, dtype=dtype)
         assert convert(pupil) is pupil
+    # So a model may hold it beside a leaf of as_float_leaf.
+    assert as_float_leaf(jnp.ones(2, jnp.float32)).dtype == np.float32
+    assert convert(jnp.ones(2, jnp.float16)).dtype == precision
     weak = convert(jnp.asarray(1.0))
     assert weak.dtype == precision and not weak.weak_type
     assert convert([True, False]).dtype == np.bool_

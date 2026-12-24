@@ -185,6 +185,39 @@ def same(a, b, *, ulps=4, floor=0.0):
     return bool(result) if result.ndim == 0 else result
 
 
+def safe_sqrt(x) -> jax.Array:
+    """Return the square root, with a derivative of zero where the argument is zero.
+
+    Args:
+        x: Real values, zero or more.
+
+    Returns:
+        Square roots. The derivative of ``jnp.sqrt`` is infinite at zero, and the
+        product with a zero that comes before it is NaN.
+    """
+    zero = x == 0
+    return jnp.where(zero, 0, jnp.sqrt(jnp.where(zero, 1, x)))
+
+
+def safe_norm(x, axis: int = -1) -> jax.Array:
+    """Return the length of vectors, with a derivative of zero at the zero vector.
+
+    The vector is divided by its largest entry first, so that no square leaves the
+    range of the dtype.
+
+    Args:
+        x: Real vectors.
+        axis: The axis along which the entries of one vector lie.
+
+    Returns:
+        Lengths, one axis less than ``x``.
+    """
+    peak = jax.lax.stop_gradient(jnp.max(jnp.abs(x), axis, keepdims=True, initial=0))
+    peak = jnp.where((peak > 0) & jnp.isfinite(peak), peak, 1)
+    scaled = safe_sqrt(jnp.sum((x / peak) ** 2, axis))
+    return jnp.squeeze(peak, axis) * scaled
+
+
 def is_uniform(axis, *, ulps=8) -> bool:
     """Test host axis increments at the roundoff scale of its coordinates.
 

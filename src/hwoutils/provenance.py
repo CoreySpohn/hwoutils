@@ -28,6 +28,8 @@ class _Absent(str):
 
 ABSENT = _Absent("absent")
 DIGEST_WORDS = 8
+_TREE = "tree:v2:"
+_TREE_WORD = int.from_bytes(b"tree")
 _LABEL = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -107,183 +109,6 @@ def stamp_value(value: object, *, label: str = "") -> str:
         encoded = ",".join(f"{len(item)}:{item}" for item in items)
         return f"tuple:({encoded})"
     raise TypeError(f"unsupported build fact for {label!r}: {type(value).__name__}")
-
-
-def _update_leaf(digest, leaf: object, key: str, label: str) -> None:
-    """Hash one leaf's header followed by its raw payload."""
-    if isinstance(leaf, str):
-        data = leaf.encode()
-        header = f"{key}|str|()|{len(data)}|"
-    elif isinstance(
-        leaf, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
-    ):
-        if isinstance(leaf, jax.Array) and jax.dtypes.issubdtype(
-            leaf.dtype, jax.dtypes.prng_key
-        ):
-            raise TypeError(
-                f"unsupported leaf for {label!r} at {key!r}: a typed PRNG key "
-                "(digest jax.random.key_data(key) instead)"
-            )
-        array = np.asarray(leaf)
-        if array.dtype.hasobject:
-            raise TypeError(
-                f"unsupported leaf for {label!r} at {key!r}: "
-                f"{type(leaf).__name__} has no fixed-width array form"
-            )
-        header = f"{key}|{array.dtype.str}|{array.shape}|{array.nbytes}|"
-        data = _array_buffer(array)
-    else:
-        raise TypeError(
-            f"unsupported leaf for {label!r} at {key!r}: {type(leaf).__name__}"
-        )
-    digest.update(header.encode())
-    digest.update(data)
-
-
-def _static_text(value: object, key: str, label: str) -> str:
-    """Encode static (non-leaf) data as canonical text, or refuse it.
-
-    Numbers, strings, tuples, lists, dicts, enums, classes, host tables,
-    concrete arrays, dataclasses and any pytree are encoded by value. Anything
-    else (a function, a bound method, an object whose text includes an address)
-    has no value that survives a new process and raises ``TypeError``.
-    """
-    if value is None:
-        return UNKNOWN
-    if type(value).__name__ == "_Missing":  # Equinox's absent-field sentinel
-        return "missing"
-    if isinstance(value, HostTable):
-        return f"table:{type(value).__name__}:{value._sha.hex()}"
-    if isinstance(value, enum.Enum):
-        cls = type(value)
-        return f"enum:{cls.__module__}.{cls.__qualname__}.{value.name}"
-    if isinstance(value, type):
-        return f"type:{value.__module__}.{value.__qualname__}"
-    if isinstance(value, (list, tuple)):
-        items = ",".join(
-            _static_text(item, f"{key}[{i}]", label) for i, item in enumerate(value)
-        )
-        kind = "list" if isinstance(value, list) else "tuple"
-        return f"{kind}:({items})"
-    if isinstance(value, dict):
-        items = ",".join(
-            f"{_static_text(k, key, label)}={_static_text(v, f'{key}[{k!r}]', label)}"
-            for k, v in value.items()
-        )
-        return f"dict:({items})"
-    if isinstance(value, complex):
-        return f"complex:{value.real.hex()}:{value.imag.hex()}"
-    try:
-        return stamp_value(value, label=label)
-    except TypeError:
-        pass
-    if dataclasses.is_dataclass(value):
-        cls = type(value)
-        fields = ",".join(
-            f"{f.name}={_static_text(getattr(value, f.name), f'{key}.{f.name}', label)}"
-            for f in dataclasses.fields(value)
-        )
-        return f"dataclass:{cls.__module__}.{cls.__qualname__}({fields})"
-    if jax.tree_util.tree_structure(value).node_data() is not None:
-        inner = sha256()
-        _walk(value, key, label, inner)
-        return f"pytree:sha256:{inner.hexdigest()}"
-    raise TypeError(
-        f"unsupported static data for {label!r} at {key!r}: {type(value).__name__} "
-        "has no value that is stable between processes"
-    )
-
-
-def _static_records(node: object, aux: object, key: str, label: str) -> bytes:
-    """Digest preimage of the static data a pytree node carries in its treedef."""
-    cls = type(node)
-    if node is None or isinstance(node, (list, dict, tuple)) or aux is None:
-        return b""
-    if isinstance(aux, tuple) and len(aux) == 1 and type(aux[0]).__name__ == "_Missing":
-        return b""  # an Equinox module with no static fields or wrapper
-    names = ()
-    if dataclasses.is_dataclass(cls) and isinstance(aux, tuple):
-        names = tuple(
-            f.name for f in dataclasses.fields(cls) if f.metadata.get("static")
-        )
-    if isinstance(aux, tuple) and len(aux) == len(names) + 1:
-        parts = {
-            "": aux[0],
-            **{f".{n}": v for n, v in zip(names, aux[1:], strict=True)},
-        }
-    else:
-        parts = {"": aux}
-    out = b""
-    for suffix, value in parts.items():
-        text = _static_text(value, f"{key}{suffix}", label)
-        if suffix == "" and text == "missing":
-            continue
-        out += f"{key}{suffix}|static|{len(text)}|".encode() + text.encode()
-    return out
-
-
-def _walk(node: object, key: str, label: str, digest) -> None:
-    children, treedef = jax.tree_util.tree_flatten_with_path(
-        node, is_leaf=lambda x: x is not node
-    )
-    data = treedef.node_data()
-    if data is None:
-        _update_leaf(digest, node, key, label)
-        return
-    cls = type(node)
-    if cls not in (dict, list, tuple):
-        name = f"{cls.__module__}.{cls.__qualname__}"
-        digest.update(f"{key}|type|{len(name)}|{name}".encode())
-    digest.update(_static_records(node, data[1], key, label))
-    for path, child in children:
-        child_key = key + jax.tree_util.keystr(path)
-        if child is not None:
-            _walk(child, child_key, label, digest)
-
-
-def _legacy_stamp_tree(tree: object, *, label: str) -> str:
-    """Digest every leaf and the static data of a pytree as one typed build fact.
-
-    Each leaf contributes its key path, dtype, shape and raw bytes, so the
-    digest changes with any leaf value (bitwise, ``-0.0`` and NaN payloads
-    included), dtype or shape, and with the tree's field names and leaf order.
-    Python numbers are digested as the arrays NumPy makes of them and strings
-    by their UTF-8 bytes.
-
-    Each non-leaf node other than a plain dict, list or tuple contributes its
-    key path and its type's module and qualified name. Nodes of two classes
-    with equal fields digest differently. Plain dicts, lists and tuples digest
-    as before.
-
-    A node that carries static data in its treedef, such as an Equinox module
-    with ``static=True`` fields or a ``register_static`` object, also adds each
-    static value at the node's key path, named by field where the node is a
-    dataclass. Numbers, strings, enums, classes, tuples, lists, dicts, host
-    tables, concrete arrays, dataclasses and nested pytrees are encoded by value.
-
-    The digest needs concrete bytes. When any leaf is traced it cannot be
-    computed and the result is ``UNKNOWN``, the same "not verifiable here"
-    value the comparison helpers already treat as unverified.
-
-    Args:
-        tree: Any pytree whose leaves are arrays, Python numbers or strings.
-        label: Fact label used in errors.
-
-    Returns:
-        ``tree:<leaf count>:sha256:<hex>``, or ``UNKNOWN`` when a leaf is
-        traced.
-
-    Raises:
-        TypeError: If a leaf is not an array, number or string, or is an
-            object-dtype array, an integer too large for 64 bits, or a typed
-            PRNG key; or if static data is a function, a bound method or any
-            object without a value that is stable between processes.
-    """
-    if not is_concrete(tree):
-        return UNKNOWN
-    digest = sha256()
-    _walk(tree, "", label, digest)
-    return f"tree:{len(jax.tree_util.tree_leaves(tree))}:sha256:{digest.hexdigest()}"
 
 
 def _check_label(label: str):
@@ -403,6 +228,16 @@ def compare_stamps(
     return StampComparison(tuple(matched), tuple(unverified), tuple(mismatched))
 
 
+_OLD_FORM = (
+    "; one side is in an older form of tree digests, which is not compared: build and "
+    "write the product again"
+)
+
+
+def _old(value: str) -> bool:
+    return value.startswith("tree:") and not value.startswith(_TREE)
+
+
 def check_stamps(
     left: Stamps, right: Stamps, *, what: str, labels: Iterable[str] | None = None
 ) -> tuple[str, ...]:
@@ -424,7 +259,8 @@ def check_stamps(
     result = compare_stamps(left, right, labels=labels)
     if result.mismatched:
         details = ", ".join(
-            f"{label} ({a!r} vs {b!r})" for label, a, b in result.mismatched
+            f"{label} ({a!r} vs {b!r}{_OLD_FORM if _old(a) != _old(b) else ''})"
+            for label, a, b in result.mismatched
         )
         raise StampMismatchError(f"{what} has incompatible build stamps: {details}")
     return result.unverified
@@ -443,12 +279,16 @@ def stamp_words(stamps: Stamps) -> np.ndarray:
     Returns:
         A ``(len(stamps), DIGEST_WORDS)`` ``uint32`` array. A row is the
         SHA-256 of the stamp's typed text read as big-endian words, and zeros
-        for ``UNKNOWN``. ``uint32`` keeps the leaf valid without x64.
+        for ``UNKNOWN``. In the row of a ``stamp_tree`` the first word is the text
+        ``tree`` instead, which tells it from one that was written in an older
+        form. ``uint32`` keeps the leaf valid without x64.
     """
     rows = np.zeros((len(stamps), DIGEST_WORDS), dtype=np.uint32)
     for i, (_, value) in enumerate(stamps):
         if value != UNKNOWN:
             rows[i] = np.frombuffer(sha256(value.encode()).digest(), dtype=">u4")
+        if value.startswith(_TREE):
+            rows[i, 0] = _TREE_WORD
     return rows
 
 
@@ -498,9 +338,10 @@ def check_stamp_words(
         hex_a = "".join(f"{int(w):08x}" for w in a[(*batch, row)])
         hex_b = "".join(f"{int(w):08x}" for w in b[(*batch, row)])
         where = f" at batch index {tuple(batch)}" if batch else ""
+        trees = {int(w[(*batch, row, 0)]) == _TREE_WORD for w in (a, b)}
         raise StampMismatchError(
             f"{what} has incompatible build stamps: {labels[row]}{where} "
-            f"({hex_a} vs {hex_b})"
+            f"({hex_a} vs {hex_b}{_OLD_FORM if len(trees) == 2 else ''})"
         )
     stale = unknown.reshape(-1, len(labels)).any(axis=0)
     return tuple(label for label, flag in zip(labels, stale, strict=True) if flag)
@@ -516,7 +357,10 @@ def _qualified(cls) -> bytes:
 
 
 def _array_record(value, include_data):
-    """Describe numeric storage and optionally hash its bytes in C order."""
+    """Describe numeric storage and optionally hash its bytes in C order.
+
+    None for an array of objects, whose bytes are addresses.
+    """
     impl = b""
     if isinstance(value, jax.Array) and jax.dtypes.issubdtype(
         value.dtype, jax.dtypes.prng_key
@@ -525,7 +369,7 @@ def _array_record(value, include_data):
         value = jax.random.key_data(value)
     array = value if isinstance(value, jax.Array) else np.asarray(value)
     if array.dtype.hasobject:
-        raise TypeError("object arrays have no stable numeric encoding")
+        return None
     kind = "scalar" if type(value) in (bool, int, float, complex) else "array"
     descriptor = _record(
         kind,
@@ -546,11 +390,17 @@ class _TracedFact(Exception):
     """A selected fact has no concrete bytes in this trace."""
 
 
-def _typed_tree(tree, coverage, producer_version):
+def _tree_record(tree, coverage, producer_version, label):
     """Encode typed structure and/or path-keyed dynamic leaf records."""
     values = []
 
-    def encode(node, path, *, static=False):
+    def refuse(node, where, why, data="leaf"):
+        raise TypeError(
+            f"unsupported {data} for {label!r} at {where!r}: "
+            f"{type(node).__name__} {why}"
+        )
+
+    def encode(node, path, where, *, static=False):
         if is_traced(node):
             raise _TracedFact
         cls = type(node)
@@ -566,18 +416,23 @@ def _typed_tree(tree, coverage, producer_version):
             return _record("dtype", node.str.encode(), str(node.descr).encode())
         if isinstance(node, Mapping):
             items = sorted(
-                ((encode(k, b"", static=True), v) for k, v in node.items()),
+                ((encode(k, b"", where, static=True), k, v) for k, v in node.items()),
                 key=lambda item: item[0],
             )
             children = []
-            for key, child in items:
+            for key, name, child in items:
                 step = _record("key", key)
-                data = encode(child, path + step, static=static)
+                data = encode(child, path + step, f"{where}[{name!r}]", static=static)
                 children.append(_record("entry", key, data))
             return _record("mapping", _qualified(cls), *children)
         if isinstance(node, (list, tuple)):
             children = [
-                encode(child, path + _record("index", i.to_bytes(8)), static=static)
+                encode(
+                    child,
+                    path + _record("index", i.to_bytes(8)),
+                    f"{where}[{i}]",
+                    static=static,
+                )
                 for i, child in enumerate(node)
             ]
             return _record("sequence", _qualified(cls), *children)
@@ -592,6 +447,7 @@ def _typed_tree(tree, coverage, producer_version):
                 data = encode(
                     getattr(node, field.name),
                     path + _record("field", name),
+                    f"{where}.{field.name}",
                     static=fixed,
                 )
                 children.append(_record("static" if fixed else "field", name, data))
@@ -606,9 +462,13 @@ def _typed_tree(tree, coverage, producer_version):
                 or not producer_version.strip()
                 or producer_version == UNKNOWN
             ):
-                raise TypeError(
-                    "A module-level function needs a producer_version. For other "
-                    "callables select a declared identity or exclude the callback."
+                refuse(
+                    node,
+                    where,
+                    "has no value that is stable between processes. A module-level "
+                    "function needs a producer_version. For other callables select a "
+                    "declared identity or exclude the callback.",
+                    "static data" if static else "leaf",
                 )
             return _record("function", _qualified(node), producer_version.encode())
 
@@ -619,16 +479,24 @@ def _typed_tree(tree, coverage, producer_version):
         elif isinstance(
             node, (bool, int, float, complex, np.generic, np.ndarray, jax.Array)
         ):
-            descriptor, full = _array_record(node, static or coverage != "structure")
+            encoded = _array_record(node, static or coverage != "structure")
+            if encoded is None:
+                refuse(node, where, "has no fixed-width array form")
+            descriptor, full = encoded
         else:
-            raise TypeError(f"unsupported typed stamp input {cls.__qualname__}")
+            refuse(
+                node,
+                where,
+                "has no value that is stable between processes",
+                "static data" if static else "leaf",
+            )
         if static:
             return full
         if coverage != "structure":
             values.append(_record("leaf", path, full))
         return descriptor
 
-    structure = encode(tree, b"")
+    structure = encode(tree, b"", "")
     return _record("tree", structure if coverage != "values" else b"", *values)
 
 
@@ -636,41 +504,43 @@ def stamp_tree(
     tree: object,
     *,
     label: str = "",
-    coverage: str | None = None,
+    coverage: str = "full",
     producer_version: str | None = None,
 ) -> str:
-    """Stamp selected model, calibration or checkpoint facts on the host.
+    """Digest selected model, calibration or checkpoint facts on the host.
 
-    The typed schema replaces ad hoc structure strings and array hashes.
-    It records units only when supplied as facts. It never rewrites stored
-    stamps. Omit coverage for the original tree digest and its exact rules.
+    Every leaf adds its place, dtype, shape, weak type and raw bytes. Every
+    container, module and dataclass adds its type and the names of its fields.
+    The static data of a module are encoded by value: numbers, strings, enums,
+    classes, containers, host tables, arrays and dataclasses. Each part is framed
+    by its length, so no text can pass for two. The order of the keys of a
+    mapping does not count. Units are recorded only when supplied as facts.
 
     Args:
         tree: Concrete arrays, scalars, containers, host tables or dataclasses.
-        label: Namespace for typed stamps, diagnostic label for legacy stamps.
+        label: Name of the tree in errors. It is no part of the digest.
         coverage: "structure" includes containers, static fields and dynamic
             leaf descriptors. "values" includes keyed dynamic descriptors
-            and bytes. "full" includes both. None selects the legacy schema.
+            and bytes. "full" includes both.
         producer_version: Producer release identifying module-level functions.
             Replace closures and partials with declared identities in the
             selected facts, or explicitly omit noncomputational callbacks.
 
     Returns:
-        A schema-qualified SHA-256 stamp or UNKNOWN for traced inputs.
+        ``tree:v2:<coverage>:sha256:<hex>``, or ``UNKNOWN`` for traced inputs.
+        Digests that begin with ``tree:<leaf count>:`` are of an older form, which
+        gave one digest to some trees that differ. A check refuses them by name.
 
     Raises:
-        ValueError: For unknown coverage or a version without coverage.
-        TypeError: For unsupported facts or unidentified executable inputs.
+        ValueError: For unknown coverage.
+        TypeError: For unsupported facts or unidentified executable inputs, with
+            the label and the place in the tree.
     """
-    if coverage is None:
-        if producer_version is not None:
-            raise ValueError("producer_version requires typed stamp coverage")
-        return _legacy_stamp_tree(tree, label=label)
     if coverage not in ("structure", "values", "full"):
         raise ValueError(f"unknown stamp coverage {coverage!r}")
     try:
-        encoded = _typed_tree(tree, coverage, producer_version)
+        encoded = _tree_record(tree, coverage, producer_version, label)
     except _TracedFact:
         return UNKNOWN
-    data = _record("hwoutils.tree.v2", label.encode(), coverage.encode(), encoded)
-    return f"tree:v2:{coverage}:sha256:{sha256(data).hexdigest()}"
+    data = _record("hwoutils.tree.v2", b"", coverage.encode(), encoded)
+    return f"{_TREE}{coverage}:sha256:{sha256(data).hexdigest()}"

@@ -39,8 +39,8 @@ print(check_tree(disk))
 Python numbers, NumPy values, nested sequences, weak arrays, float16, bfloat16 and integers take
 the construction default (float64 with x64 enabled, float32 otherwise). `as_complex_leaf` applies
 the same rule with the matching complex dtype. Both converters require x64 when given a strong
-input with 64-bit real precision. `as_leaf` keeps the numeric kind and checks that an integer fits
-JAX's integer width.
+input with 64-bit real precision. `as_leaf` applies the same rule to numbers of any kind, keeps that
+kind and checks that an integer fits JAX's integer width.
 
 Declare a large real or complex table with `as_bulk_leaf` to preserve narrow storage. A float32 or
 complex64 table stays narrow under x64. Its reader uses `hwoutils.like(table, owner)` to cast it to
@@ -103,9 +103,8 @@ to float64 is exact and requires x64.
 
 The check flags NumPy leaves, Python numbers, weakly typed arrays, and unsupported working dtypes
 (including float16 and bfloat16). Typed PRNG keys and integer and boolean arrays
-are valid. `check_tree` enters only Modules owned by the workspace libraries; `require_tree` enters every
-Module except those of third-party packages (the Equinox `nn` layers, Diffrax, Interpax), whose own fields are not
-ours to constrain. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
+are valid. Both enter every Module except those of third-party packages (the Equinox `nn` layers, Diffrax,
+Interpax), whose own fields are not ours to constrain. Name others in `foreign=`. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
 
 ## Three predicates
 

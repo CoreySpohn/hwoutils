@@ -63,26 +63,37 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from hwoutils.leaves import OWNED_PACKAGES, HostTable, is_traced
+from hwoutils.leaves import HostTable, is_traced
 from hwoutils.model_paths import _index, _key, _segments
 from hwoutils.precision import float_dtype
 from hwoutils.provenance import UnverifiedWarning, _array_buffer
 
 __all__ = ["PACKAGES", "FileError", "difference", "load", "origins", "save"]
 
-PACKAGES = OWNED_PACKAGES | {
+PACKAGES = {
     "chargedup",
+    "coronachrome",
+    "coronagraphoto",
     "diffrax",
     "equinox",
+    "hwoutils",
     "instrumentarium",
     "interpax",
     "jax",
+    "jaxedith",
     "lineax",
     "numpy",
     "optimistix",
+    "optixstuff",
+    "orbix",
+    "photomancy",
+    "physicaloptix",
     "priorities",
     "sinchole",
+    "skyscapes",
     "spaceodyssey",
+    "tiptilt",
+    "yippy",
 }
 """The packages that :func:`load` may import because a file names them."""
 

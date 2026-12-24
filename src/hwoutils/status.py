@@ -16,6 +16,8 @@ through several libraries. To add a reason, add a constant with the next free bi
 its kind and a comment with the library that finds the reason and what it means.
 """
 
+import enum
+
 import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
@@ -91,6 +93,18 @@ _NAMES = {
 }
 
 
+def _status(status: ArrayLike) -> Array:
+    """Refuse words that are no status, whose bits mean something else."""
+    words = jnp.asarray(status)
+    foreign = isinstance(status, enum.Enum)
+    if foreign or jnp.issubdtype(words.dtype, jnp.unsignedinteger):
+        raise TypeError(
+            "status words are signed. An unsigned word or a member of an enum has a "
+            f"register of its own, got {type(status).__name__} of {words.dtype}"
+        )
+    return words
+
+
 def is_unknown(status: ArrayLike) -> Array:
     """Return where a status word stops a read.
 
@@ -99,8 +113,11 @@ def is_unknown(status: ArrayLike) -> Array:
 
     Returns:
         Boolean array of the shape of ``status``.
+
+    Raises:
+        TypeError: For an unsigned word or a member of an enum, which is no status.
     """
-    return (jnp.asarray(status) & ~LEFT_OUT_BITS) != 0
+    return (_status(status) & ~LEFT_OUT_BITS) != 0
 
 
 def is_left_out(status: ArrayLike) -> Array:
@@ -111,8 +128,11 @@ def is_left_out(status: ArrayLike) -> Array:
 
     Returns:
         Boolean array of the shape of ``status``.
+
+    Raises:
+        TypeError: For an unsigned word or a member of an enum, which is no status.
     """
-    return (jnp.asarray(status) & LEFT_OUT_BITS) != 0
+    return (_status(status) & LEFT_OUT_BITS) != 0
 
 
 def as_status(words: ArrayLike) -> Array:

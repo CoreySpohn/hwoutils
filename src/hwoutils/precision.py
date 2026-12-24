@@ -41,15 +41,6 @@ def float_dtype() -> np.dtype:
     return np.dtype(jax.dtypes.canonicalize_dtype(np.float64))
 
 
-def dtype_tag() -> str:
-    """Return a short cache key for the active float dtype.
-
-    Returns:
-        ``"f64"`` when the active float dtype is 8 bytes wide, else ``"f32"``.
-    """
-    return "f64" if float_dtype().itemsize == 8 else "f32"
-
-
 def precision_of(tree) -> np.dtype:
     """Find the common real precision outside bulk fields and foreign Modules.
 

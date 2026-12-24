@@ -1,10 +1,10 @@
 # JAX Configuration Guide
 
-hwoutils provides three functions for configuring the JAX runtime.
-All three are re-exported from the top-level `hwoutils` namespace.
+hwoutils provides two functions for configuring the JAX runtime.
+Both are re-exported from the top-level `hwoutils` namespace.
 
 ```python
-from hwoutils import enable_x64, set_platform, set_host_device_count
+from hwoutils import enable_x64, set_platform
 ```
 
 ---
@@ -166,23 +166,16 @@ set_platform("gpu,cpu")
 
 ---
 
-## `set_host_device_count`
+## Several CPU devices
 
-Exposes multiple CPU cores as separate XLA devices, enabling
-`jax.pmap` on CPU:
-
-Run this device setup in a fresh Python process before any JAX computation.
+JAX sees all cores of a CPU as one device. Its own option splits them, before any JAX
+computation in a fresh Python process:
 
 ```python notest
-from hwoutils import set_host_device_count
+import jax
 
-set_host_device_count(4)  # expose 4 CPU devices
+jax.config.update("jax_num_cpu_devices", 4)
 ```
-
-> [!WARNING]
-> This must be called **before any JAX operation**. It works by
-> setting the `XLA_FLAGS` environment variable, which XLA reads
-> only once during initialization.
 
 ---
 
@@ -210,6 +203,6 @@ from orbix import ...
 |---|---|
 | Arrays are float32 despite `enable_x64()` | Called too late (after first JAX op) |
 | `RuntimeError: Couldn't initialize backend` | `set_platform("gpu")` with no GPU, use `"gpu,cpu"` |
-| `jax.pmap` says only 1 device | `set_host_device_count` called after JAX init |
+| Only one CPU device | `jax_num_cpu_devices` set after JAX init |
 | `DeprecationWarning: jax_platform_name` | Old code using deprecated key, switch to `hwoutils.set_platform` |
 | `DeprecationWarning: jax.experimental.enable_x64` | Replace with `jax.enable_x64()` context manager |

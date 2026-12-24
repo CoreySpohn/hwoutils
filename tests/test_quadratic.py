@@ -21,7 +21,6 @@ def test_blocks_combine_into_one_model():
     model = data.add(Quadratic.from_whitened(np.eye(3), layout=layout))
     h = a.T @ a + np.eye(3)
     info = Quadratic.from_information(h, g, c0=y @ y / 2)
-    rescaled, scale = model.equilibrate()
     # Two 12-term reductions, QR and dense solves. Allow 128 peak roundings.
     for q in (model, info):
         for result, expected in [
@@ -34,8 +33,6 @@ def test_blocks_combine_into_one_model():
             np.testing.assert_allclose(
                 result, expected, rtol=0, atol=float(ulps(128, 10.0))
             )
-    np.testing.assert_allclose(jnp.diag(rescaled.H), 1, rtol=float(ulps(32, 1.0)))
-    np.testing.assert_allclose(rescaled.g * scale, g, rtol=float(ulps(4, 1.0)))
 
 
 def test_batched_gradient():

@@ -148,23 +148,6 @@ class TestFluxConversions:
 
 
 # =============================================================================
-# Length Conversions
-# =============================================================================
-
-
-class TestLengthConversions:
-    """Tests for length conversion functions."""
-
-    def test_nm_um_roundtrip(self):
-        """Verify nm to um conversion is reversible."""
-        assert jnp.isclose(conv.um_to_nm(conv.nm_to_um(550.0)), 550.0)
-
-    def test_nm_to_um_value(self):
-        """1000 nm = 1 um."""
-        assert jnp.isclose(conv.nm_to_um(1000.0), 1.0)
-
-
-# =============================================================================
 # Angular Conversions
 # =============================================================================
 
@@ -235,19 +218,6 @@ class TestDistanceConversions:
 
 
 # =============================================================================
-# Mass Conversions
-# =============================================================================
-
-
-class TestMassConversions:
-    """Tests for mass conversion functions."""
-
-    def test_msun_to_kg(self):
-        """1 Msun approximately 1.989e30 kg."""
-        assert jnp.isclose(conv.Msun_to_kg(1.0), const.Msun2kg, rtol=1e-3)
-
-
-# =============================================================================
 # AB Magnitude <-> Jansky Conversions
 # =============================================================================
 
@@ -286,8 +256,6 @@ def test_surface_brightness_definitions(xp):
     np.testing.assert_allclose(back, radiance, rtol=1e-12, atol=0)
     photons = conv.w_per_nm_per_m2_to_photons_per_nm_per_m2(1.0, xp.asarray(500.0))
     np.testing.assert_allclose(photons, 500e-9 / (const.h * const.c), rtol=1e-12)
-    ratio = conv.power_to_photon_ratio_factor(xp.asarray(1000.0), 500.0)
-    np.testing.assert_allclose(ratio, 2.0, rtol=1e-12)
 
 
 def test_logarithms_run_on_numpy_without_jax():

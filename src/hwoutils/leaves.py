@@ -53,7 +53,6 @@ from hwoutils.precision import (
 
 __all__ = [
     "FOREIGN_PACKAGES",
-    "OWNED_PACKAGES",
     "HostGrid",
     "HostTable",
     "LeafViolation",
@@ -77,25 +76,8 @@ __all__ = [
     "require_tree",
 ]
 
-OWNED_PACKAGES = frozenset(
-    {
-        "coronachrome",
-        "coronagraphoto",
-        "hwoutils",
-        "jaxedith",
-        "optixstuff",
-        "orbix",
-        "photomancy",
-        "physicaloptix",
-        "skyscapes",
-        "tiptilt",
-        "yippy",
-    }
-)
-"""Top-level packages whose Modules follow the leaf rule."""
-
 FOREIGN_PACKAGES = frozenset({"diffrax", "equinox", "interpax", "lineax", "optimistix"})
-"""Third-party packages whose Modules :func:`require_tree` does not enter.
+"""Third-party packages whose Modules the leaf rule does not enter.
 
 An entry may be a dotted module path. Equinox is exempt as a whole (its
 wrappers such as ``eqx.filter_jit`` and ``eqx.filter_grad``, and ``eqx.nn``)
@@ -302,8 +284,10 @@ def as_leaf(x: Any) -> jax.Array:
 
     Booleans stay boolean and integers stay integer, in JAX's canonical width;
     a concrete integer that does not fit that width is refused rather than
-    wrapped. Floats go to the active float dtype and complex values to the
-    active complex dtype. For indices, masks and generic data.
+    wrapped. Strong JAX arrays of float32 or float64 precision retain their
+    dtype, complex ones too, as under :func:`as_float_leaf`. Other floats go to
+    the active float dtype and other complex values to the active complex dtype.
+    For indices, masks, optical amplitudes and generic data.
 
     Args:
         x: The value to store.
@@ -316,8 +300,19 @@ def as_leaf(x: Any) -> jax.Array:
             fit the canonical integer dtype (int32 or uint32 without x64).
         TypeError: If ``x`` is a typed PRNG key; declare the field without a
             converter.
+        PrecisionError: If a strong input of 64-bit real precision requires x64.
     """
+    if _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact):
+        precision = jnp.finfo(x.dtype).dtype
+        if precision == np.float64:
+            require_float64("as_leaf")
+        if precision in (np.float32, np.float64):
+            return x
     return _as_leaf(x, float_dtype())
+
+
+as_array_leaf = as_leaf
+"""An older name of :func:`as_leaf`."""
 
 
 def _as_leaf(x, precision, *, bulk=False):
@@ -404,7 +399,7 @@ def _package(cls: type) -> str:
     return cls.__module__.partition(".")[0]
 
 
-def is_owned(module: Any, packages: Iterable[str] = OWNED_PACKAGES) -> bool:
+def is_owned(module: Any, packages: Iterable[str]) -> bool:
     """Return True when any class in the Module's MRO is defined in ``packages``.
 
     A user's subclass of an owned abstract class is owned, since it inherits
@@ -512,7 +507,7 @@ def _check(tree, enter, bulk, *, report_mixed=False) -> tuple[LeafViolation, ...
 
 
 def check_tree(
-    tree: Any, *, bulk: Iterable[str] = (), owned: Iterable[str] = ()
+    tree: Any, *, bulk: Iterable[str] = (), foreign: Iterable[str] = ()
 ) -> tuple[LeafViolation, ...]:
     """Return the leaves of a tree that break the leaf rule.
 
@@ -520,14 +515,13 @@ def check_tree(
     array, or an unsupported floating dtype (including float16 and bfloat16).
     A typed PRNG key is a valid leaf.
     A leaf under a field declared with ``as_bulk_leaf``, or at a path named in
-    ``bulk``, may keep its storage dtype. The walk enters a nested Module
-    only when it is owned (:func:`is_owned` over :data:`OWNED_PACKAGES` and
-    ``owned``); the root is always checked.
+    ``bulk``, may keep its storage dtype. The walk enters every Module except
+    those that :func:`is_foreign` names, so a user's own Module is checked too.
 
     Args:
         tree: Any pytree, usually a model.
         bulk: Key paths (``jax.tree_util.keystr`` form) of waived bulk cubes.
-        owned: Extra package names whose Modules are entered.
+        foreign: Extra third-party package names whose Modules are skipped.
 
     Returns:
         The violations, in tree order; empty when the tree follows the rule.
@@ -535,8 +529,10 @@ def check_tree(
     Raises:
         PrecisionError: If non-bulk leaves disagree on precision.
     """
-    packages = OWNED_PACKAGES | frozenset(owned)
-    return _check(tree, lambda module: is_owned(module, packages), bulk)
+    foreign = frozenset(foreign)
+    if is_foreign(tree, foreign):
+        return ()
+    return _check(tree, lambda module: not is_foreign(module, foreign), bulk)
 
 
 def is_foreign(module: Any, foreign: Iterable[str] = ()) -> bool:
@@ -562,11 +558,9 @@ def is_foreign(module: Any, foreign: Iterable[str] = ()) -> bool:
 def require_tree(
     tree: Any, *, bulk: Iterable[str] = (), foreign: Iterable[str] = ()
 ) -> None:
-    """Refuse a tree with any leaf that breaks the leaf rule.
+    """Refuse a tree with any leaf that :func:`check_tree` finds.
 
-    The entry check of a fit or an exposure build. It enters every Module
-    except those defined in :data:`FOREIGN_PACKAGES` and ``foreign``, so a
-    user's own Module is checked too.
+    The entry check of a fit or an exposure build.
 
     Args:
         tree: The model or scene to check.
@@ -577,10 +571,7 @@ def require_tree(
         TypeError: If a leaf breaks the type rules, naming each path.
         PrecisionError: If non-bulk leaves disagree on precision.
     """
-    foreign = frozenset(foreign)
-    if is_foreign(tree, foreign):
-        return
-    found = _check(tree, lambda module: not is_foreign(module, foreign), bulk)
+    found = check_tree(tree, bulk=bulk, foreign=foreign)
     if found:
         lines = "\n".join(
             f"  {v.path or '<root>'}: {v.type}"
@@ -1114,11 +1105,6 @@ class HostGrid(HostTable):
         """
         return type(self), (self._values,)
 
-    @property
-    def digest(self) -> str:
-        """The first 16 hex digits of the SHA-256 of the float64 values."""
-        return self._sha.hex()[:16]
-
     def array(self, dtype: Any = None) -> jax.Array:
         """Return the values as a JAX constant, by default in the active dtype.
 
@@ -1151,23 +1137,6 @@ class HostGrid(HostTable):
         v = self._values
         span = f"{float(v[0])!r} to {float(v[-1])!r}" if v.size else "empty"
         return f"{type(self).__name__}({v.size} values, {span}, {self.digest})"
-
-
-def as_array_leaf(x: Any) -> jax.Array:
-    """Store an optical amplitude or discrete mask without changing its units.
-
-    Args:
-        x: Numeric array-like input, including complex fields or Boolean masks.
-
-    Returns:
-        A strong leaf preserving inexact device precision. Other values use
-        the checked kind and range conversion of as_leaf.
-    """
-    if _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact):
-        if jnp.finfo(x.dtype).dtype == np.float64:
-            require_float64("as_array_leaf")
-        return x
-    return as_leaf(x)
 
 
 def optional(converter: Callable) -> Callable:

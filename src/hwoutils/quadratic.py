@@ -6,6 +6,7 @@ import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
 from hwoutils import linalg
+from hwoutils.numerics import safe_norm
 from hwoutils.precision import require_float64
 
 
@@ -22,12 +23,6 @@ class Layout(eqx.Module):
         """Reject ambiguous coordinates."""
         if len(set(self.names)) != len(self.names):
             raise ValueError("Parameter names must be unique")
-
-
-def _norm(x):
-    """Euclidean norm with a zero subgradient at zero."""
-    square = x @ x
-    return jnp.where(square == 0, 0, jnp.sqrt(jnp.where(square == 0, 1, square)))
 
 
 class Quadratic(eqx.Module):
@@ -140,7 +135,7 @@ class Quadratic(eqx.Module):
         else:
             q, r = jnp.linalg.qr(a, mode="reduced")
             z = q.T @ y
-            rho = _norm(y - q @ z)
+            rho = safe_norm(y - q @ z)
         score = r.T @ z if g is None else jnp.asarray(g)
         return cls(
             layout or Layout(tuple(map(str, range(n)))),
@@ -251,7 +246,7 @@ class Quadratic(eqx.Module):
             layout=self.layout,
             g=g,
         )
-        rho = _norm(jnp.stack((self.rho, other.rho, block.rho)))
+        rho = safe_norm(jnp.stack((self.rho, other.rho, block.rho)))
         return Quadratic(
             self.layout,
             block.R,
@@ -261,28 +256,3 @@ class Quadratic(eqx.Module):
             None,
             self._offset + other._offset,
         )
-
-    def equilibrate(self):
-        """Return a unit absolute diagonal model and its coordinate divisors.
-
-        Returns:
-            Rescaled quadratic and per-coordinate divisors.
-        """
-        scale = jnp.sqrt(jnp.abs(jnp.diag(self.H)))
-        scale = jnp.where(scale > 0, scale, 1)
-        if self.R is None:
-            return Quadratic.from_information(
-                self.H / jnp.outer(scale, scale),
-                self.g / scale,
-                layout=self.layout,
-                c0=self.c0,
-            ), scale
-        return Quadratic(
-            self.layout,
-            self.R / scale,
-            self.z,
-            self.rho,
-            self.g / scale,
-            None,
-            self._offset,
-        ), scale

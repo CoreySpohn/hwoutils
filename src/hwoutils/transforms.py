@@ -227,8 +227,8 @@ def _rotate_with_shear(image, rot_deg, pad_factor=0.5, translation=None):
     padded = fft_shear_x(padded, a, fx, dy, pad_factor=0.0)
     if translation is not None:
         # Move the rotation origin without interpolating/cropping the source first.
-        padded = _fft_shift_axis(padded, translation[1], 1, pad_factor=0.0)
-        padded = _fft_shift_axis(padded, translation[0], 0, pad_factor=0.0)
+        padded = _fft_shift_axis(padded, translation[1], 1)
+        padded = _fft_shift_axis(padded, translation[0], 0)
     return padded[pad : pad + n, pad : pad + n]
 
 

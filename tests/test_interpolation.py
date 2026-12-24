@@ -46,11 +46,8 @@ def test_jax_compatibility(precision, table_kind, fills):
     actual = interp_linear(x, xp, fp, *fills)
     reference = jnp.interp(x, xp, fp, *fills)
     assert actual.dtype == reference.dtype
-    if jax.__version_info__ < (0, 12, 1):
-        assert np.asarray(actual).tobytes() == np.asarray(reference).tobytes()
-    else:
-        # Allow two rounding operations for differences in the compiled formula.
-        assert jnp.all(jnp.abs(actual - reference) <= ulps(2, reference))
+    # Two rounding operations, because the value starts from the closer knot here.
+    assert jnp.all(jnp.abs(actual - reference) <= ulps(2, reference))
 
 
 @pytest.mark.parametrize("sequence", [list, tuple])
@@ -135,7 +132,24 @@ def test_degenerate_interval(precision, singleton):
     x = jnp.asarray([-1, 0, width / 2, width, 1], dtype=precision)
     result = interp_linear(x, xp, fp)
     assert result.dtype == precision
-    np.testing.assert_array_equal(result, [2, 2, 2, 2, 2 if singleton else 6])
+    np.testing.assert_array_equal(result, [2] * 5 if singleton else [2, 2, 4, 6, 6])
+
+
+def test_equal_knots():
+    """Fails if equal knots pass unseen, or give a NaN under a trace.
+
+    Truth: knots that are known are refused. Traced ones cannot be, and there the value
+    steps from one sample to the other.
+    """
+    xp, fp = jnp.array([0.0, 1.0, 1.0]), jnp.array([2.0, 4.0, 8.0])
+    x = jnp.array([0.5, 1.0, 2.0])
+    with pytest.raises(ValueError, match="strictly increasing"):
+        interp_linear(x, xp, fp)
+    read = jax.value_and_grad(lambda k, f: interp_linear(x, k, f)[1], (0, 1))
+    value, slopes = jax.jit(read)(xp, fp)
+    assert value in (4.0, 8.0)
+    assert all(np.all(np.isfinite(slope)) for slope in slopes)
+    np.testing.assert_array_equal(jax.jit(interp_linear)(x, xp, fp)[::2], [3.0, 8.0])
 
 
 # Knots that float32 cannot hold: their residuals are nonzero in both signs.
@@ -232,7 +246,7 @@ def test_host_grid_extrapolates_and_has_finite_gradients(precision):
 
 def test_host_grid_refuses_a_mismatched_table():
     """Fails if a sample table of another length is accepted."""
-    with pytest.raises(ValueError, match="share shape"):
+    with pytest.raises(ValueError, match="match a nonempty vector"):
         interp_linear(1.0, HostGrid(HOST_KNOTS), jnp.zeros(3))
 
 

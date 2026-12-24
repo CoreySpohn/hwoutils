@@ -1,5 +1,7 @@
 """The status bits, and the two kinds of them."""
 
+import enum
+
 import jax
 import numpy as np
 import pytest
@@ -31,6 +33,19 @@ def test_every_bit_has_one_kind_and_words_combine():
     np.testing.assert_array_equal(is_unknown(words | 1 << 20), ~reported)
     assert not is_unknown(0) and not is_left_out(0)
     assert is_unknown(NONFINITE) and not is_left_out(NONFINITE)
+
+
+def test_words_of_another_register_are_refused():
+    """Fails if an unsigned word or a flag passes for a status, inside jit too."""
+
+    class Flag(enum.IntFlag):
+        ODD = 1 << 17
+
+    for ask in (is_unknown, is_left_out, jax.jit(is_unknown)):
+        with pytest.raises(TypeError, match="register of its own"):
+            ask(np.uint32(1 << 17))
+    with pytest.raises(TypeError, match="Flag"):
+        is_unknown(Flag.ODD)
 
 
 def test_every_reason_has_a_bit_of_its_own():

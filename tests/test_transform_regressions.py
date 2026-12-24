@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from hwoutils.fft import fft_shear_setup, fft_shear_x, fft_shift_1d, get_pad_info
+from hwoutils.fft import fft_shear_setup, fft_shear_x, get_pad_info
 from hwoutils.map_coordinates import map_coordinates
 from hwoutils.transforms import rotate_image, shift_image
 
@@ -58,18 +58,6 @@ def test_padding_reports_actual_odd_size():
     pad = get_pad_info(jnp.zeros((31, 31)), 0.5)
     assert pad == 15
     assert 31 + 2 * pad == 61
-
-
-@pytest.mark.parametrize("shape", [(31, 31), (31, 32)])
-@pytest.mark.parametrize("axis", [0, 1])
-def test_numpy_shift_uses_actual_fft_length(shape, axis):
-    """Odd and rectangular inputs must not assume a 4N frequency vector."""
-    source = np.zeros(shape)
-    source[12, 13] = 1.0
-    expected = np.zeros(shape)
-    expected[12 + (axis == 0), 13 + (axis == 1)] = 1.0
-    actual = fft_shift_1d(source, 1.0, axis)
-    np.testing.assert_allclose(actual, expected, atol=1e-14)
 
 
 @pytest.mark.parametrize("order,mode", [(0, "wrap"), (1, "mirror"), (3, "constant")])

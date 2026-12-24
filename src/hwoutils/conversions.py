@@ -161,22 +161,6 @@ def delta_mag_to_contrast(delta_mag):
     return 10.0 ** (-0.4 * delta_mag)
 
 
-def power_to_photon_ratio_factor(wavelength_nm, reference_wavelength_nm):
-    """Factor that turns a ratio of intensities in power units into photon units.
-
-    The ratio is that of the intensity at one wavelength to the intensity at a
-    reference wavelength. The photon energies make the whole difference.
-
-    Args:
-        wavelength_nm: Wavelength of the numerator [nm].
-        reference_wavelength_nm: Wavelength of the denominator [nm].
-
-    Returns:
-        ``wavelength_nm / reference_wavelength_nm``, dimensionless.
-    """
-    return wavelength_nm / reference_wavelength_nm
-
-
 # ---------------------------------------------------------------------------
 # Surface brightness
 # ---------------------------------------------------------------------------
@@ -248,18 +232,6 @@ def mjy_per_sr_to_jy(surface_brightness, solid_angle_sr):
 # ---------------------------------------------------------------------------
 # Length conversions
 # ---------------------------------------------------------------------------
-
-
-def nm_to_um(length_nm):
-    """Convert nanometers to micrometers.
-
-    Args:
-        length_nm: Length [nm].
-
-    Returns:
-        Length [um].
-    """
-    return length_nm * const.nm2um
 
 
 def um_to_nm(length_um):
@@ -406,18 +378,6 @@ def lambda_d_to_arcsec(angle_lambda_d, wavelength_nm, diameter_m):
 # ---------------------------------------------------------------------------
 
 
-def Msun_to_kg(mass_solar):
-    """Convert solar masses to kilograms.
-
-    Args:
-        mass_solar: Mass [solar masses].
-
-    Returns:
-        Mass [kg].
-    """
-    return mass_solar * const.Msun2kg
-
-
 # ---------------------------------------------------------------------------
 # Distance conversions
 # ---------------------------------------------------------------------------
@@ -452,18 +412,6 @@ def arcsec_to_au(angle_arcsec, distance_pc):
 # ---------------------------------------------------------------------------
 # Time conversions
 # ---------------------------------------------------------------------------
-
-
-def mjd_to_jd(time_mjd):
-    """Convert Modified Julian Date to Julian Date without changing time scale.
-
-    Args:
-        time_mjd: Modified Julian date [d].
-
-    Returns:
-        Julian date [d], on the same time scale.
-    """
-    return time_mjd + const.MJD_ZERO_JD
 
 
 def years_to_days(time_years):
