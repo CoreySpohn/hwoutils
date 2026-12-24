@@ -31,7 +31,8 @@ then takes its place in one step. A run that is stopped in the middle of writing
 leaves the old file as it was.
 
 The file is an uncompressed zip archive that ``numpy.load`` opens too: one ``.npy``
-member for each array, and ``tree.json`` with everything else.
+member for each array, and ``tree.json`` with everything else, the checksum of each
+array among it.
 """
 
 import builtins
@@ -524,13 +525,13 @@ def save(path: str | os.PathLike, tree: Any) -> None:
         FileError: If something in the tree has no form in a file. The message has
             the place of each such thing, and the file at ``path`` is left alone.
     """
-    writer, text = _encoded(tree)
+    writer, header = _encoded(tree)
     path = os.path.realpath(path)
     folder, name = os.path.split(path)
     part = os.path.join(folder, f".{name}.{secrets.token_hex(8)}.part")
     try:
         with open(part, "xb") as stream:
-            _write(stream, writer, text)
+            _write(stream, writer, header)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(part, path)
@@ -549,7 +550,7 @@ def save(path: str | os.PathLike, tree: Any) -> None:
 
 
 def _encoded(tree):
-    """Return the writer that holds the arrays, and the text of the tree."""
+    """Return the writer that holds the arrays, and the description of the tree."""
     writer = _Writer()
     node = writer.node(tree, "")
     if writer.refused:
@@ -558,30 +559,33 @@ def _encoded(tree):
             shown.append(f"and {len(writer.refused) - _SHOWN} more")
         raise FileError("this tree cannot be written:\n  " + "\n  ".join(shown))
     names = sorted(writer.names)
-    text = json.dumps(
-        {
-            "format": FORMAT,
-            "x64": _x64(),
-            "packages": {top: _version(top) for top in map(_top, ("hwoutils", *names))},
-            "names": names,
-            "classes": writer.classes,
-            "arrays": writer.arrays,
-            "tree": node,
-        },
-        allow_nan=False,
-    )
-    return writer, text
+    header = {
+        "format": FORMAT,
+        "x64": _x64(),
+        "packages": {top: _version(top) for top in map(_top, ("hwoutils", *names))},
+        "names": names,
+        "classes": writer.classes,
+        "arrays": writer.arrays,
+        "tree": node,
+    }
+    return writer, header
 
 
-def _write(stream, writer, text):
-    """Write the archive; the same tree gives the same bytes."""
+def _write(stream, writer, header):
+    """Write the archive; the same tree gives the same bytes.
+
+    The description holds the checksum that the archive makes of each array, so that an
+    array that was put in the place of another one is noticed.
+    """
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
         for i, x in enumerate(writer.held):
             with archive.open(
                 zipfile.ZipInfo(f"{i}.npy"), "w", force_zip64=True
             ) as member:
                 np.lib.format.write_array(member, _host(x), allow_pickle=False)
-        archive.writestr(zipfile.ZipInfo(_TREE), text)
+        for i, entry in enumerate(header["arrays"]):
+            entry["crc"] = archive.getinfo(f"{i}.npy").CRC
+        archive.writestr(zipfile.ZipInfo(_TREE), json.dumps(header, allow_nan=False))
 
 
 def _copied(tree):
@@ -669,8 +673,15 @@ class _Reader:
     def array(self, index, where):
         if index not in self.arrays:
             entry = self.header["arrays"][index]
-            with self.archive.open(f"{index}.npy") as member:
-                raw = np.lib.format.read_array(member, allow_pickle=False)
+            try:
+                if self.archive.getinfo(f"{index}.npy").CRC != entry["crc"]:
+                    raise ValueError("its values are not those that were written")
+                with self.archive.open(f"{index}.npy") as member:
+                    raw = np.lib.format.read_array(member, allow_pickle=False)
+            except (KeyError, ValueError) as error:
+                raise FileError(
+                    f"{where}: array {index} cannot be read: {error}"
+                ) from error
             if raw.dtype.str != entry["dtype"] and raw.dtype.kind == "u":
                 raw = raw.view(jnp.dtype(entry["dtype"]))
             if [_dtype_name(raw.dtype), list(raw.shape)] != [

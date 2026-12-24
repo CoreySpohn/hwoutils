@@ -3,6 +3,7 @@
 import collections
 import enum
 import functools
+import io
 import json
 import os
 import subprocess
@@ -322,6 +323,26 @@ def test_a_file_runs_no_code_and_imports_no_stranger(path, tmp_path, monkeypatch
         with pytest.raises(FileError):
             load(path)
     assert "stranger" not in sys.modules
+
+
+def test_an_array_that_is_not_the_one_that_was_written_is_refused(path):
+    """Fails if two arrays of one shape are exchanged, or one is missing or a pickle."""
+    save(path, {"x": np.arange(3.0), "y": np.arange(3.0) + 5})
+    with zipfile.ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    pickled = io.BytesIO()
+    np.save(pickled, np.array([{}], dtype=object), allow_pickle=True)
+    for other in (
+        {"0.npy": parts["1.npy"], "1.npy": parts["0.npy"]},
+        {"0.npy": pickled.getvalue()},
+        {"0.npy": None},
+    ):
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in {**parts, **other}.items():
+                if data is not None:
+                    archive.writestr(name, data)
+        with pytest.raises(FileError, match=r"\[x\]: array 0 cannot be read"):
+            load(path)
 
 
 def test_one_part_is_read_without_the_rest(path):
