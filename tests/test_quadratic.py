@@ -35,6 +35,19 @@ def test_blocks_combine_into_one_model():
             )
 
 
+def test_one_cutoff_drops_the_same_directions_in_both_forms():
+    """The eigenvalues are 1, 1e-6 and 1e-12, so a cutoff of 1e-9 drops the last.
+
+    Fails if the cutoff applies to the root's own singular values: it keeps all three.
+    """
+    root = jnp.diag(jnp.array([1.0, 1e-3, 1e-6]))
+    rows, info = Quadratic.from_whitened(root), Quadratic.from_information(root**2)
+    for model in (rows, info):
+        np.testing.assert_allclose(
+            model.covariance(rtol=1e-9), np.diag([1, 1e6, 0]), rtol=float(ulps(64, 1.0))
+        )
+
+
 def test_batched_gradient():
     """A block with fewer rows than parameters must have finite derivatives."""
     prior = Quadratic.from_whitened(jnp.eye(2))
