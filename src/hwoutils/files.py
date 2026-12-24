@@ -274,7 +274,8 @@ def difference(a: Any, b: Any) -> str | None:
     elif isinstance(a, Mapping):
         if difference(list(a), list(b)):  # True and 1 are one key to a dict
             return f": keys {list(a)} and {list(b)}"
-        pairs = [(f"[{key}]", a[key], b[key]) for key in a]
+        both = zip(a.items(), b.values(), strict=True)
+        pairs = [(f"[{key}]", mine, theirs) for (key, mine), theirs in both]
     elif isinstance(a, functools.partial):
         pairs = [
             (f".{name}", getattr(a, name), getattr(b, name))

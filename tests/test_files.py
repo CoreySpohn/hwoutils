@@ -215,7 +215,8 @@ def test_difference_sees_what_equality_overlooks():
         (complex(np.nan, 1.0), complex(np.nan, 2.0)),
     ):
         assert difference(a, b), (a, b)
-    assert difference(complex(np.nan, 1.0), complex(np.nan, 1.0)) is None
+    for same in (lambda: complex(np.nan, 1.0), lambda: {float("nan"): 1}):
+        assert difference(same(), same()) is None
     assert difference({"a": (x, _lens())}, {"a": (x, _lens("b"))}).startswith(
         "[a][1].name"
     )
