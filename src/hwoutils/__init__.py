@@ -27,6 +27,7 @@ _EXPORTS = {
     "elapsed_seconds": "epoch",
     "enable_x64": "precision",
     "factor_modes": "lowrank",
+    "files": "files",
     "float_dtype": "precision",
     "hat_primitive": "kernels",
     "host_build": "precision",

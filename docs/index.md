@@ -19,6 +19,7 @@ libraries (yippy, orbix, coronagraphoto, photomancy):
 - **Random draws** -- Poisson counts whose scatter is right for bright light too
 - **Decompositions** -- `eigh`, `eigvalsh`, `svd` and `pinv` of JAX that keep a NaN
 - **Size checks** -- estimate, batch or refuse before a large allocation
+- **Files** -- write any tree of models to one file, and read it or a part of it again
 - **Model paths and blocks** -- dotted paths into a model, and the contract of a
   free entry that owns a node of a model and writes it from its own coordinates
 
@@ -38,6 +39,7 @@ constants_and_conversions
 jax_configuration
 interpolation
 model_paths
+files
 provenance
 leaves
 memory
