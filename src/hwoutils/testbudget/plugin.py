@@ -470,7 +470,8 @@ class BudgetGuard:
         self._base_fp = len(compiles.fingerprint_log())
         if self.cfg.compile_cache:
             self._enable_compile_cache()
-        if self.cfg.rss_ceiling_gb > 0 and self.cfg.rss_poll_s > 0:
+        limited = any(self.cfg.ceiling_gb(tier) > 0 for tier in ("unit", "slow"))
+        if limited and self.cfg.rss_poll_s > 0:
             self._thread = threading.Thread(
                 target=self._watch, name="testbudget-watchdog", daemon=True
             )

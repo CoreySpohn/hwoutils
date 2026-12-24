@@ -126,6 +126,19 @@ def test_a_windowed_sinc_reads_waves_to_its_promise(half, cycles):
     assert 0.4 < missed / np.exp(-beta) < 1.2
 
 
+def test_a_kaiser_window_does_not_overflow(precision):
+    """A window of shape 1000 is exp(1000 (r - 1)) / sqrt(r) to 1/8000 at root r.
+
+    Fails if the window is a ratio of two Bessel functions that overflow.
+    """
+    u = np.array([0.0, 0.5, 2.5], precision)
+    root = np.sqrt(1 - (u.astype(float) / 320) ** 2)
+    expected = np.sinc(u) * np.exp(1000 * (root - 1)) / np.sqrt(root)
+    for xp in (np, jnp):
+        weights = k.kaiser_sinc(xp.asarray(u), 320, 1000.0, xp=xp)
+        np.testing.assert_allclose(weights, expected, rtol=2e-4)
+
+
 def test_the_kaiser_numerator_keeps_its_slopes_at_the_edge():
     """Slopes of I0(beta sqrt(s)) at s = 0, from sum((beta^2 s / 4)^k / k!^2).
 

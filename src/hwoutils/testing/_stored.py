@@ -215,7 +215,8 @@ def stored_reference(
     if failures:
         where = f"{path.name}" + ("" if name is None else f" lane {name}")
         raise AssertionError(
-            f"{len(failures)} of {len(ratios)} keys left the stored reference "
+            f"{len(failures)} of {len(expected | computed.keys())} keys left the "
+            "stored reference "
             f"({where}):\n" + "\n".join(failures)
         )
     record(str(path), name, ratios)

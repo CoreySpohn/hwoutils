@@ -202,7 +202,8 @@ class Quadratic(eqx.Module):
         """Inverse, or a truncated pseudoinverse with explicit relative cutoff.
 
         Args:
-            rtol: Relative cutoff, or None for the default policy.
+            rtol: Share of the largest eigenvalue of the information below which
+                a direction counts as unmeasured, or None to invert all of it.
 
         Returns:
             Square covariance in layout order.
@@ -211,7 +212,8 @@ class Quadratic(eqx.Module):
             return self.solve(jnp.eye(self.g.size, dtype=self.g.dtype))
         if self.R is None:
             return linalg.pinv(self.H, rtol=rtol, hermitian=True)
-        inverse = linalg.pinv(self.R, rtol=rtol)
+        # The singular values of the root are the roots of those eigenvalues.
+        inverse = linalg.pinv(self.R, rtol=jnp.sqrt(rtol))
         return inverse @ inverse.T
 
     def logdet(self):

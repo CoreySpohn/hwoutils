@@ -35,6 +35,10 @@ def eps(x_or_dtype) -> float:
     """
     if isinstance(x_or_dtype, str | type | np.dtype):
         dtype = np.dtype(x_or_dtype)
+    elif isinstance(x_or_dtype, np.ndarray | np.generic) and np.issubdtype(
+        x_or_dtype.dtype, np.inexact
+    ):
+        dtype = x_or_dtype.dtype
     else:
         dtype = precision_of(x_or_dtype)
     return float(jnp.finfo(dtype).eps)

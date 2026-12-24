@@ -183,6 +183,7 @@ class LeafContract:
         self.file_exempt = file_exempt
         self.kinds = set()  # what has been sent through a file, or waits for it
         self.waiting = []
+        self.filed = 0
         self.unstorable = {}
         self._filing = False
         self._previous = None
@@ -264,7 +265,10 @@ class LeafContract:
         try:
             for module in waiting:
                 name = files._class_name(type(module))
-                fault = None if name in self.file_exempt else _file_fault(module)
+                if name in self.file_exempt:
+                    continue
+                self.filed += 1
+                fault = _file_fault(module)
                 if fault:
                     self.unstorable[name] = fault
                     faults.append(f"{name}: {fault}")
@@ -367,9 +371,9 @@ class LeafContract:
             return
         write = terminalreporter.write_line
         terminalreporter.section("leaf contract")
-        classes = {entry[0] for entry in self.by_field}
+        fields = {entry[:2] for entry in self.by_field}
         write(
-            f"{len(self.by_field)} violating fields in {len(classes)} classes; "
+            f"{len(fields)} violating fields in {len(dict(fields))} classes; "
             f"{len(self.constructed)} classes constructed; "
             f"{len(self.unconstructed())} concrete classes not constructed"
         )
@@ -379,6 +383,6 @@ class LeafContract:
             write(f"  check failed: {error} x{count}")
         if self.file_exempt is not None:
             write(
-                f"{len(self.kinds)} kinds of Module sent through a file, "
+                f"{self.filed} kinds of Module sent through a file, "
                 f"{len(self.unstorable)} classes cannot be stored"
             )

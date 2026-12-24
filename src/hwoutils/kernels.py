@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 from scipy.interpolate import CubicSpline
+from scipy.special import i0e
 
 from hwoutils.leaves import HostGrid
 
@@ -119,8 +120,10 @@ def kaiser_sinc(u: ArrayLike, half: int, beta: ArrayLike, *, xp=jnp):
     active = xp.abs(u) < half
     # A distance outside the window must not reach the root, or its slope is NaN.
     inside = xp.where(active, 1.0 - (u / half) ** 2, 1.0)
-    beta = xp.asarray(beta, inside.dtype)
-    window = xp.i0(beta * xp.sqrt(inside)) / xp.i0(beta)
+    root, beta = xp.sqrt(inside), xp.abs(xp.asarray(beta, inside.dtype))
+    # I0 itself overflows in float32 from a beta of 89 on. i0e(x) is exp(-x) * I0(x).
+    scaled = i0e if xp is np else jax.scipy.special.i0e
+    window = scaled(beta * root) / scaled(beta) * xp.exp(beta * (root - 1))
     return xp.where(active, xp.sinc(u) * window, 0.0)
 
 

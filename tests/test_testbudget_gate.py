@@ -74,6 +74,16 @@ def gate(tmp_path, capsys, monkeypatch):
     return run
 
 
+def test_a_count_of_zero_is_a_limit_and_no_count_is_a_failure():
+    """Fails if a baseline of zero programs gates nothing, or if a run whose programs
+    could not be told apart passes as one with none."""
+    run = _summary({"a.py": 5})
+    assert baseline.compare({"unique_programs": 0}, run).failures
+    lost = {**run, "unique_programs": 0}
+    assert baseline.compare(BASE, lost).failures
+    assert not any(baseline.compare({}, each).failures for each in (run, lost))
+
+
 def test_run_matching_the_baseline_passes(gate):
     """Fails if the gate rejects a run that reproduces the committed baseline."""
     status, text = gate(_summary({"a.py": 100, "b.py": 50}))
@@ -138,7 +148,7 @@ def test_cold_cache_passes_and_matches_a_warm_run(gate):
     cold = _summary(files, backend_s=600.0, wall=1500.0)
     warm = _summary({"a.py": 0, "b.py": 0}, backend_s=2.0, wall=200.0)
     warm["module_cache_loads"] = dict(files)
-    warm["cache_loads"] = 150
+    warm["cache_loads"] = warm["unique_programs"] = 150
     assert gate(cold, wall=1500.0)[0] == 0
     assert gate(warm, wall=200.0)[0] == 0
     assert baseline.programs_by_file(cold) == baseline.programs_by_file(warm)

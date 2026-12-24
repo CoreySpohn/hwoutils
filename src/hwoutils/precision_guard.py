@@ -150,10 +150,15 @@ def _name(node):
     return ""
 
 
-def _imports(tree):
-    # Recognize both direct imports and the conventional module spellings.
-    names = {"jnp": "jax.numpy", "np": "numpy"}
-    for node in ast.walk(tree):
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def _imports(scope):
+    """Return the names that a scope imports, without the functions inside it."""
+    names, nodes = {}, list(ast.iter_child_nodes(scope))
+    for node in nodes:
+        if not isinstance(node, _FUNCTIONS):
+            nodes.extend(ast.iter_child_nodes(node))
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".")[0]
@@ -186,7 +191,8 @@ def _small_float(node):
 
 class _Guard(ast.NodeVisitor):
     def __init__(self, tree, comments, scope, parts):
-        self.names = _imports(tree)
+        # The conventional spellings count without an import.
+        self.names = {"jnp": "jax.numpy", "np": "numpy"} | _imports(tree)
         self.comments = comments
         self.is_test = scope == "tests"
         self.conftest = self.is_test and parts[-1] == "conftest.py"
@@ -463,15 +469,16 @@ class _Guard(ast.NodeVisitor):
         # Default arguments and decorators can run at import time.
         for field, child in ast.iter_fields(node):
             nodes = child if isinstance(child, list) else [child]
-            outer = self.numpy_names
+            outer, names = self.numpy_names, self.names
             if field == "body":
                 self.numpy_names = set()
+                self.names = names | _imports(node)
             self.deferred += field == "body"
             for part in nodes:
                 if isinstance(part, ast.AST):
                     self.visit(part)
             self.deferred -= field == "body"
-            self.numpy_names = outer
+            self.numpy_names, self.names = outer, names
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             self.numpy_names.discard(node.name)
 

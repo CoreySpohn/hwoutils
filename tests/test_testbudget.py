@@ -556,13 +556,19 @@ def test_cli_exit_code_follows_flags(tmp_path, capsys):
     assert "FLAG wall_s" in capsys.readouterr().out
 
 
-def test_watchdog_kills_a_runaway_test(pytester):
-    """Fails if a single test that never returns can exceed the ceiling unnoticed."""
+@pytest.mark.parametrize("tier", ["unit", "slow"])
+def test_watchdog_kills_a_runaway_test(pytester, tier):
+    """Fails if a single test that never returns can exceed the ceiling unnoticed,
+    also where only slow tests have one."""
     pytester.makepyprojecttoml(
         '[project]\nname = "demo"\n[tool.testbudget]\ntrend = false\n'
-        "rss_ceiling_gb = 0.001\nrss_poll_s = 0.05\n"
+        f"rss_ceiling_gb = {0.001 if tier == 'unit' else 0}\n"
+        "slow_rss_ceiling_gb = 0.001\nrss_poll_s = 0.05\n"
     )
-    pytester.makepyfile(test_demo="import time\ndef test_hang():\n    time.sleep(20)\n")
+    mark = "@pytest.mark.slow\n" if tier == "slow" else ""
+    pytester.makepyfile(
+        test_demo=f"import pytest, time\n{mark}def test_hang():\n    time.sleep(20)\n"
+    )
     result = pytester.runpytest_subprocess("-p", "hwoutils.testbudget.plugin")
     assert result.ret == 97
     result.stderr.fnmatch_lines(["*ceiling during*test_hang*"])

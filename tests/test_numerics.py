@@ -15,6 +15,9 @@ def test_roundoff_depth_and_spacing(precision):
     unit = np.spacing(scale)
     assert numerics.eps(dtype) == np.finfo(dtype).eps
     assert numerics.eps(jnp.asarray(scale) * 1j) == np.finfo(dtype).eps
+    for host in (np.float32, np.float64):  # a NumPy value has a width of its own
+        assert numerics.eps(host(1)) == numerics.eps(np.ones(2, host) * 1j)
+        assert numerics.eps(host(1)) == np.finfo(host).eps
     tiny = dtype(8) * np.finfo(dtype).tiny
     np.testing.assert_array_equal(jax.jit(numerics.ulp)(tiny), np.spacing(tiny))
     assert numerics.ulp(-scale) == unit

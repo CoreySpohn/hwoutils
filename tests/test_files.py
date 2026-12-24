@@ -58,6 +58,30 @@ class Kind(enum.IntEnum):
     SKY = 3
 
 
+class Keeper:
+    """A base with a private place that no field names."""
+
+    __slots__ = ("__note",)
+
+
+@dataclass
+class Kept(Keeper):
+    """A dataclass that inherits a private place."""
+
+    x: float = 1.0
+
+
+def _sorted_in_place(values):
+    values[0].sort()
+    return values
+
+
+class Sorter(eqx.Module):
+    """A module whose converter works on the caller's own list."""
+
+    parts: tuple = eqx.field(converter=_sorted_in_place)
+
+
 class Pair(NamedTuple):
     """A named tuple."""
 
@@ -157,6 +181,13 @@ def test_a_file_names_the_commit_of_a_checkout(tmp_path):
     assert second and files._commit(str(package)) == f"{second}-dirty"
 
 
+def test_writing_a_model_leaves_it_alone(path):
+    """Fails if a constructor that works in place reaches the user's own list."""
+    model = eqx.tree_at(lambda m: m.parts, Sorter(([1, 3],)), ([3, 1],))
+    save(path, model)
+    assert model.parts == ([3, 1],) and load(path).parts == ([3, 1],)
+
+
 def test_two_writes_of_one_tree_give_the_same_bytes(tmp_path):
     """Fails if the time or an address enters the file, so that no digest can hold."""
     save(tmp_path / "a", _tree())
@@ -180,8 +211,12 @@ def test_difference_sees_what_equality_overlooks():
         (jax.random.key(0), jax.random.key(1)),
         (_lens("a"), _lens("b")),
         (HostGrid([1.0]), HostTable([1.0])),
+        ({True: 1}, {1: 1}),
+        (complex(np.nan, 1.0), complex(np.nan, 2.0)),
     ):
         assert difference(a, b), (a, b)
+    for same in (lambda: complex(np.nan, 1.0), lambda: {float("nan"): 1}):
+        assert difference(same(), same()) is None
     assert difference({"a": (x, _lens())}, {"a": (x, _lens("b"))}).startswith(
         "[a][1].name"
     )
@@ -200,6 +235,8 @@ def test_what_has_no_form_is_refused_with_its_place(path):
         return x
 
     other.__module__, other.__qualname__ = "jax.numpy", "exp"  # a name that is taken
+    kept = Kept()
+    kept._Keeper__note = "lost"
     loop = []
     loop.append(loop)
     save(path, "as it was")
@@ -211,11 +248,13 @@ def test_what_has_no_form_is_refused_with_its_place(path):
         "e": loop,
         "f": np.ma.array([1.0]),
         "g": other,
+        "h": np.dtype((np.float32, 3)),
+        "i": kept,
     }
     with pytest.raises(FileError) as error:
         save(path, bad)
     places = ("[a][1].curve", "[b][0]", "[b][1]", "[b][2]", "[b][3]")
-    for place in (*places, "[c]", "[d]", "[e][0]", "[f]", "[g]"):
+    for place in (*places, "[c]", "[d]", "[e][0]", "[f]", "[g]", "[h]", "[i]"):
         assert f"\n  {place}: " in str(error.value)
     with pytest.raises(FileError, match="outside jit"):
         jax.jit(lambda x: save(path, {"x": x}))(1.0)

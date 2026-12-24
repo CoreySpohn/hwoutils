@@ -102,6 +102,8 @@ def test_array_stamps_cover_bytes_dtype_and_shape():
 
     stamp = partial(prov.stamp_value, label="pixels")
     with pytest.raises(TypeError, match="pixels"):
+        stamp(np.array([object()]))  # its bytes are an address
+    with pytest.raises(TypeError, match="pixels"):
         jax.jit(stamp).lower(device)
 
 
@@ -480,6 +482,7 @@ def test_check_stamp_words_has_three_outcomes_and_names_the_batch_index():
     other = prov.stamp_words((("scene.a", "x:3"), ("scene.b", "x:2")))
     kw = {"labels": labels, "what": "record"}
     assert prov.check_stamp_words(mine, mine, **kw) == ()
+    assert prov.check_stamp_words(mine[:0], mine[:0], labels=(), what="none") == ()
     unknown = prov.stamp_words((("scene.a", "x:1"), ("scene.b", prov.UNKNOWN)))
     assert prov.check_stamp_words(mine, unknown, **kw) == ("scene.b",)
     stack = np.stack([mine, other])

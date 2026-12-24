@@ -53,7 +53,7 @@ class Digest:
 def _array_buffer(array: np.ndarray) -> np.ndarray | bytes:
     """Expose C-order bytes, including padding in strided structured records."""
     if array.dtype.hasobject:
-        # Only stamp_value accepts object arrays, which cannot be viewed as bytes.
+        # The addresses of the objects, which cannot be viewed as bytes.
         return array.tobytes()
     # View each element before packing so even datetime and padded fields keep
     # their raw bytes. The extra byte axis also works for zero-dimensional inputs.
@@ -102,6 +102,8 @@ def stamp_value(value: object, *, label: str = "") -> str:
         return f"grid:{len(value.values)}:sha256:{value._sha.hex()}"
     if isinstance(value, (np.ndarray, jax.Array)) and not is_traced(value):
         array = np.asarray(value)
+        if array.dtype.hasobject:  # its bytes are addresses, which change with the run
+            raise TypeError(f"unsupported build fact for {label!r}: array of objects")
         digest = sha256(_array_buffer(array)).hexdigest()
         return f"array:{array.dtype.str}:{array.shape}:sha256:{digest}"
     if isinstance(value, tuple):
@@ -343,7 +345,7 @@ def check_stamp_words(
             f"{what} has incompatible build stamps: {labels[row]}{where} "
             f"({hex_a} vs {hex_b}{_OLD_FORM if len(trees) == 2 else ''})"
         )
-    stale = unknown.reshape(-1, len(labels)).any(axis=0)
+    stale = unknown.any(axis=tuple(range(unknown.ndim - 1)))
     return tuple(label for label, flag in zip(labels, stale, strict=True) if flag)
 
 

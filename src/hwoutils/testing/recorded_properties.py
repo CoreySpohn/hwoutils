@@ -6,8 +6,9 @@ carries Python builtins. A NumPy or JAX scalar or array passed to
 tests silently drop from the count. Serial runs never notice.
 
 This plugin converts such values on the report with a public hook wrapper:
-anything array-like becomes ``.tolist()`` (a NumPy scalar becomes the matching
-Python scalar), so the junit properties stay readable and the key is unchanged.
+anything array-like, also inside a list, a tuple or a dict, becomes ``.tolist()``
+(a NumPy scalar becomes the matching Python scalar), so the junit properties stay
+readable and the key is unchanged.
 
 Pytest loads it through the installed entry point. Use
 ``-p hwoutils.testing.recorded_properties`` when automatic discovery is
@@ -25,10 +26,14 @@ def _builtin(value):
 
     Returns:
         The value itself, or its ``tolist()`` form for NumPy and JAX scalars
-        and arrays.
+        and arrays, also inside lists, tuples and dicts.
     """
     if hasattr(value, "tolist") and hasattr(value, "dtype"):
         return value.tolist()
+    if type(value) in (list, tuple):
+        return type(value)(map(_builtin, value))
+    if type(value) is dict:
+        return {key: _builtin(item) for key, item in value.items()}
     return value
 
 

@@ -123,6 +123,7 @@ def test_shape_dtype_and_key_set_must_match(store, precision):
     assert "n: dtype float64, stored int64" in text
     assert "extra: computed but not stored" in text
     assert "flag: stored but not computed" in text
+    assert text.startswith("4 of 4 keys left the stored reference")
 
 
 def test_nan_fails(store, precision):

@@ -37,7 +37,6 @@ array among it.
 
 import builtins
 import collections
-import copy
 import dataclasses
 import enum
 import functools
@@ -213,11 +212,15 @@ def _field_names(cls: type) -> tuple[str, ...]:
 def _attributes(x: Any) -> list[str]:
     """Return the names of everything that an object holds."""
     slots = [
-        name
+        # Python stores the private slot __a of a class C under the name _C__a.
+        f"_{cls.__name__.lstrip('_')}{name}"
+        if name.startswith("__") and not name.endswith("__")
+        else name
         for cls in type(x).__mro__
         for name in np.atleast_1d(cls.__dict__.get("__slots__", ())).tolist()
-        if name not in ("__dict__", "__weakref__") and hasattr(x, name)
+        if name not in ("__dict__", "__weakref__")
     ]
+    slots = [name for name in slots if hasattr(x, name)]
     return [*getattr(x, "__dict__", ()), *slots]
 
 
@@ -251,7 +254,10 @@ def difference(a: Any, b: Any) -> str | None:
         return f": {_class_name(type(a))} and {_class_name(type(b))}"
     if isinstance(a, jax.Array | np.ndarray | np.generic):
         return _array_difference(a, b)
-    if type(a) in (float, complex):
+    if type(a) is complex:
+        same = not (difference(a.real, b.real) or difference(a.imag, b.imag))
+        return None if same else f": {a!r} and {b!r}"
+    if type(a) is float:
         same = np.array(a).tobytes() == np.array(b).tobytes()
         return None if same or (a != a and b != b) else f": {a!r} and {b!r}"
     if isinstance(a, HostTable):
@@ -266,9 +272,10 @@ def difference(a: Any, b: Any) -> str | None:
             return f": lengths {len(a)} and {len(b)}"
         pairs = [(f"[{i}]", *both) for i, both in enumerate(zip(a, b, strict=True))]
     elif isinstance(a, Mapping):
-        if list(a) != list(b):
+        if difference(list(a), list(b)):  # True and 1 are one key to a dict
             return f": keys {list(a)} and {list(b)}"
-        pairs = [(f"[{key}]", a[key], b[key]) for key in a]
+        both = zip(a.items(), b.values(), strict=True)
+        pairs = [(f"[{key}]", mine, theirs) for (key, mine), theirs in both]
     elif isinstance(a, functools.partial):
         pairs = [
             (f".{name}", getattr(a, name), getattr(b, name))
@@ -313,6 +320,15 @@ def _bare(cls: type, fields: Mapping[str, Any]) -> Any:
     return out
 
 
+def _own(x: Any) -> Any:
+    """Copy what a constructor could change in place, at any depth of containers."""
+    if type(x) in (list, tuple):
+        return type(x)(map(_own, x))
+    if type(x) is dict:
+        return {key: _own(value) for key, value in x.items()}
+    return x.copy() if type(x) is np.ndarray and x.flags.writeable else x
+
+
 def _refusal(cls: type, fields: Mapping[str, Any]) -> str | None:
     """Say why the constructor of a class would not leave these fields as they are.
 
@@ -329,17 +345,11 @@ def _refusal(cls: type, fields: Mapping[str, Any]) -> str | None:
                 convert = field.metadata.get("converter")
                 if convert is not None:
                     value = fields[field.name]
-                    changed = difference(value, convert(value))
+                    changed = difference(value, convert(_own(value)))
                     if changed:
                         return f"the converter of {field.name} changes it{changed}"
             # What a constructor changes in place must not reach the user's own object.
-            trial = _bare(
-                cls,
-                {
-                    n: copy.copy(v) if type(v) in (list, dict, np.ndarray) else v
-                    for n, v in fields.items()
-                },
-            )
+            trial = _bare(cls, {name: _own(value) for name, value in fields.items()})
             if issubclass(cls, eqx.Module):  # frozen, so only its checks can run
                 for base in cls.__mro__:
                     if "__check_init__" in base.__dict__:
@@ -382,7 +392,7 @@ class _Writer:
             return {"complex": [self.node(x.real, where), self.node(x.imag, where)]}
         if isinstance(x, jax.Array | np.ndarray | np.generic | HostTable):
             return self.array(x, where)
-        if isinstance(x, np.dtype) and x.names is None:
+        if isinstance(x, np.dtype) and x.names is None and x.subdtype is None:
             return {"dtype": _dtype_name(x)}
         if isinstance(x, enum.Enum):
             return self.member(x, where)
