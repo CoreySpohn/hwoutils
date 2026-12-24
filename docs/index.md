@@ -12,8 +12,8 @@ libraries (yippy, orbix, coronagraphoto, photomancy):
 - **Constants** -- physical and mission constants (NumPy only)
 - **Conversions** -- unit and coordinate transforms (NumPy only)
 - **Epoch** -- the reference day zero for time offsets
-- **Image transforms** -- flux-conserving resampling, downsampling, and
-  subpixel interpolation via JAX
+- **Image transforms** -- resampling at pixel centers, rotations and
+  subpixel shifts via JAX
 - **Array centers** -- the zero-indexed geometric center of an array
 - **Map coordinates** -- B-spline interpolation on regular grids
 - **Random draws** -- Poisson counts whose scatter is right for bright light too
