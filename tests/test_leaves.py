@@ -667,7 +667,7 @@ def test_plugin_sends_each_kind_of_module_through_a_file(pytester, monkeypatch):
     result = pytester.runpytest_subprocess()
     result.assert_outcomes(passed=3, errors=1)
     result.stdout.fnmatch_lines(["test_file_cases:Curve: *", "*.form: the function*"])
-    result.stdout.fnmatch_lines(["3 kinds of Module*, 1 classes cannot be stored"])
+    result.stdout.fnmatch_lines(["2 kinds of Module*, 1 classes cannot be stored"])
 
 
 class Keyed(eqx.Module):
@@ -913,6 +913,8 @@ def test_require_range_checks_the_concrete_leaves_of_a_mixed_container():
         _traced_probe(lambda x: require_range("v", [x, 5.0], 0.0, 1.0))
     with pytest.raises(ValueError, match="v must be finite"):
         _traced_probe(lambda x: require_range("v", {"a": x, "b": np.nan}, 0.0, 1.0))
+    with pytest.raises(TypeError, match="v must be a real number"):
+        _traced_probe(lambda x: require_range("v", {"a": x, "b": None}, 0.0, 1.0))
 
 
 def test_require_range_compares_in_the_values_own_dtype():

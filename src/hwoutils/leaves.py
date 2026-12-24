@@ -741,7 +741,11 @@ def require_range(
             value, is_leaf=lambda x: x is None or type(x) in (list, tuple)
         )
     else:
-        leaves = [leaf for leaf in jax.tree.leaves(value) if not is_traced(leaf)]
+        leaves = [
+            leaf
+            for leaf in jax.tree.leaves(value, is_leaf=is_none)
+            if not is_traced(leaf)
+        ]
     for leaf in leaves:
         _require_range_leaf(name, leaf, low, high, open_low, open_high)
 
