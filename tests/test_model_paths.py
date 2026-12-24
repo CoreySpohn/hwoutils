@@ -177,6 +177,48 @@ def test_canonical_path_normalizes_aliases_with_traced_leaves(named_model):
     assert resolve_canonical(named_model) == named_model.groups[1][2].op.shift
 
 
+def test_a_key_selects_an_entry_of_a_mapping(named_model):
+    """Fails if an entry is missed, taken for a member, or two keys pass for one.
+
+    Truth: exact identity with the entries, and hand-written canonical paths.
+    """
+    inner = {"f444w": named_model, 7: "seven", "2.1 um": "a dot", "3": "a", 3: "b"}
+    model = _Model(planets=({"jwst": MappingProxyType(inner)},), names=[])
+    path = "planets[0][jwst][f444w].stages[mask].op.shift"
+    assert resolve(model, path) is named_model.stages[1].op.shift
+    plain = "planets[0][jwst][f444w].stages[1].op.shift"
+    assert canonical_path(model, path) == plain and paths_overlap("planets[0]", plain)
+    assert resolve(model, "planets[0][jwst][7]") == "seven"
+    assert (
+        canonical_path(model, "planets[0][jwst][2.1 um]") == "planets[0][jwst][2.1 um]"
+    )
+    assert resolve({"jwst": model}, "[jwst].names") is model.names
+    assert [p for p, _ in ancestors({"a": [1]}, "[a][0]")] == ["", "[a]"]
+    for bad, words in (
+        ("planets[0][hst]", "keys present: \\['jwst'\\]"),
+        ("planets[0][jwst][07]", "no key '07'"),
+        ("planets[0][jwst][3]", "ambiguous"),
+        ("planets[0][jwst][f444w", "malformed"),
+        ("planets[0][jwst]f444w", "malformed"),
+    ):
+        with pytest.raises(ValueError, match=words):
+            resolve(model, bad)
+
+
+def test_an_entry_of_a_mapping_is_replaced_alone(named_model):
+    """Fails if a write into a mapping is lost, reaches another entry or adds one."""
+    model = _Model(planets=(), names={"a": named_model, "b": named_model})
+    path = "names[a].stages[mask].op.shift"
+    new = assign_many(model, {path: 5.0, "names[b]": None}, convert=True)
+    assert resolve(new, path) == 5.0 and new.names["b"] is None
+    assert list(new.names) == ["a", "b"]
+    assert resolve(model, path) == 2.0 and model.names["b"] is named_model
+    with pytest.raises(ValueError, match="no key 'c'"):
+        assign(model, "names[c]", 1.0)
+    with pytest.raises(ValueError, match="overlap"):
+        assign_many(model, {"names[a]": 1.0, path: 2.0})
+
+
 def test_assign_preserves_raw_values_and_applies_an_opt_in_field_converter(
     named_model, precision
 ):
