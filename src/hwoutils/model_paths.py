@@ -1,8 +1,9 @@
 """Dotted paths into a model pytree: read, replace and compare.
 
-A path is a dotted attribute chain. Bracket keys select tuple or list members
-by index or by their unique string name, for example ``"stages[mask].op.shift"``.
-The empty path ``""`` names the model itself. Needs the ``hwoutils[jax]`` extra.
+A path is a dotted attribute chain. Bracket keys select an entry of a mapping by its
+key, and a member of a tuple or list by index or by its unique string name, for example
+``"observers[jwst].instruments[f444w].optics"``. The empty path ``""`` names the model
+itself. Needs the ``hwoutils[jax]`` extra.
 """
 
 import re
@@ -18,36 +19,45 @@ import jax.numpy as jnp
 from hwoutils.leaves import canonical as canonical_tree
 from hwoutils.leaves import is_none
 
-_NAME_PATTERN = r"[A-Za-z_][A-Za-z0-9_-]*"
-_KEY_PATTERN = rf"(?:\d+|{_NAME_PATTERN})"
-_STEP = re.compile(rf"([A-Za-z_]\w*)((?:\[{_KEY_PATTERN}\])*)")
-_INDEX = re.compile(rf"\[{_KEY_PATTERN}\]")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_KEY = r"\[[^\[\]]+\]"
+_FIRST = re.compile(rf"([A-Za-z_]\w*)|{_KEY}")
+_NEXT = re.compile(rf"\.([A-Za-z_]\w*)|{_KEY}")
 
 
 def _segments(path: str) -> Iterator[str]:
-    for part in path.split(".") if path else ():
-        found = _STEP.fullmatch(part)
+    """Yield the attribute names and the bracketed keys of a path, in order."""
+    at = 0
+    while at < len(path):
+        found = (_NEXT if at else _FIRST).match(path, at)
         if found is None:
             raise ValueError(f"malformed model path {path!r}")
-        yield found.group(1)
-        yield from _INDEX.findall(found.group(2))
+        yield found.group(1) or found.group()
+        at = found.end()
 
 
-def _key_index(sequence, key: str, path: str) -> int:
-    if not isinstance(sequence, (tuple, list)):
-        raise ValueError(
-            f"model path {path!r}: [k] indexes a tuple or list, not an array axis"
-        )
+def _key(mapping, key: str, path: str) -> str | int:
+    """Return the key of a mapping that a bracket spells, a string or an integer."""
+    plain = [k for k in mapping if isinstance(k, (str, int))]
+    matches = [k for k in plain if str(k) == key]
+    if not matches:
+        raise ValueError(f"model path {path!r}: no key {key!r}; keys present: {plain}")
+    if len(matches) > 1:
+        raise ValueError(f"model path {path!r}: ambiguous key {key!r} in {plain}")
+    return matches[0]
+
+
+def _index(names, key: str, path: str) -> int:
+    """Return the index that a bracket gives, or that of the member with this name."""
     if key.isdecimal():
         return int(key)
-    names = [getattr(item, "name", None) for item in sequence]
+    present = [name for name in names if isinstance(name, str)]
     matches = [
         index
         for index, name in enumerate(names)
         if isinstance(name, str) and name == key
     ]
-    if not matches:
-        present = [name for name in names if isinstance(name, str)]
+    if not matches or _NAME.fullmatch(key) is None:
         # Keep the refusal recognizable for paths on sequences with no names.
         title = "model path" if present else "malformed model path"
         raise ValueError(
@@ -58,11 +68,21 @@ def _key_index(sequence, key: str, path: str) -> int:
     return matches[0]
 
 
-def _follow(value, segment: str, path: str) -> tuple[Any, int | None]:
-    if segment.startswith("["):
-        index = _key_index(value, segment[1:-1], path)
-        return value[index], index
-    return getattr(value, segment), None
+def _follow(value, segment: str, path: str) -> tuple[Any, str]:
+    """Return the next node and the plain spelling of the step that leads there."""
+    if not segment.startswith("["):
+        return getattr(value, segment), segment
+    if isinstance(value, Mapping):
+        key = _key(value, segment[1:-1], path)
+    elif isinstance(value, (tuple, list)):
+        names = [getattr(item, "name", None) for item in value]
+        key = _index(names, segment[1:-1], path)
+    else:
+        raise ValueError(
+            f"malformed model path {path!r}: [k] selects from a mapping, "
+            "tuple or list, not an array axis"
+        )
+    return value[key], f"[{key}]"
 
 
 def resolve(model, path: str) -> Any:
@@ -70,15 +90,16 @@ def resolve(model, path: str) -> Any:
 
     Args:
         model: The pytree to read.
-        path: Dotted attribute path with bracket indices or name keys into
-            tuples or lists. The empty path names the model.
+        path: Dotted attribute path with bracket keys: the key of a mapping, or
+            the index or name of a member of a tuple or list. The empty path
+            names the model.
 
     Returns:
         The value at the path.
 
     Raises:
-        ValueError: If the path is malformed, a key follows a non-sequence,
-            or a name key is missing or ambiguous.
+        ValueError: If the path is malformed, a key follows something that is no
+            mapping, tuple or list, or a key is missing or ambiguous.
     """
     for segment in _segments(path):
         model, _ = _follow(model, segment, path)
@@ -86,19 +107,20 @@ def resolve(model, path: str) -> Any:
 
 
 def canonical_path(model, path: str) -> str:
-    """Resolve a path and spell every key as a plain decimal index.
+    """Resolve a path and spell every member of a sequence by its decimal index.
 
     Args:
         model: The pytree that gives the path meaning.
         path: Dotted attribute path, as for :func:`resolve`.
 
     Returns:
-        The path with name keys and numeric aliases normalized.
+        The path with name keys and numeric aliases normalized. The key of a
+        mapping is its only spelling and stays.
     """
     spelling = ""
     for segment in _segments(path):
-        model, index = _follow(model, segment, path)
-        spelling = join(spelling, segment if index is None else f"[{index}]")
+        model, step = _follow(model, segment, path)
+        spelling = join(spelling, step)
     return spelling
 
 

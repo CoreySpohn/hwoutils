@@ -161,3 +161,6 @@ dtype or mixed working precision raises `LeafContractError` from its constructio
 when the error was caught. The terminal summary lists each violating field once with the number of
 constructions, and `--leaf-report PATH` writes the records as JSON. Set the packages to check with the
 `leaf_contract_packages` ini option; the default is the project name.
+
+With `file_contract = true` the plugin also sends the first Module of every kind through a file and fails the
+test if it does not come back equal. See [Files](files.md).

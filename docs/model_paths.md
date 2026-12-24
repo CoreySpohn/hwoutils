@@ -13,6 +13,20 @@ no quoting or escaping. Use an index for an empty, duplicated or otherwise
 unaddressable name. A key consisting entirely of digits is always an index.
 Keys chain from left to right, as in `groups[inner][2]`.
 
+An entry of a mapping is reached by its key, a string or an integer, as in
+`observers[jwst].instruments[f444w].optics`. A key is written as it is, so it can hold
+spaces and dots but no brackets. It has only this one spelling, so `canonical_path` leaves it.
+
+```python
+import jax.numpy as jnp
+from hwoutils.model_paths import assign, resolve
+
+observers = {"jwst": {"f444w": jnp.zeros(3)}, "HIP 1.2": 7}
+assert resolve(observers, "[HIP 1.2]") == 7
+moved = assign(observers, "[jwst][f444w]", jnp.ones(3))
+assert float(moved["jwst"]["f444w"][0]) == 1.0
+```
+
 ```python
 import equinox as eqx
 import jax
@@ -95,8 +109,8 @@ scene = Scene(
 print(resolve(scene, "planets[1].radius_Rearth"))
 ```
 
-A path is a dotted chain of attribute names, and `[k]` indexes a tuple or a list (never an
-array axis). The empty path `""` names the model itself. `resolve` reads the node at a
+A path is a dotted chain of attribute names, and `[k]` selects from a mapping, a tuple or a
+list (never an array axis). The empty path `""` names the model itself. `resolve` reads the node at a
 path and `assign` returns a copy of the model with that node replaced.
 
 ```python continuation
