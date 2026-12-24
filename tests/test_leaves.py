@@ -24,6 +24,7 @@ from hwoutils.leaves import (
     HostTable,
     as_bulk_leaf,
     as_complex_leaf,
+    as_float64,
     as_float_leaf,
     as_leaf,
     canonical,
@@ -34,6 +35,8 @@ from hwoutils.leaves import (
     is_none,
     is_owned,
     optional,
+    refuse_if,
+    require_increasing,
     require_range,
     require_tree,
 )
@@ -932,6 +935,47 @@ def test_require_range_compares_in_the_values_own_dtype():
 def test_require_range_names_the_argument_for_a_non_number(bad):
     with pytest.raises(TypeError, match="n_things must be a real number"):
         require_range("n_things", bad, 0.0, 1.0)
+
+
+def test_require_increasing():
+    """Fails if a NaN between two knots passes, which no difference refuses.
+
+    ``diff(x) <= 0`` is False for a NaN, so a table with one was read as NaN.
+    """
+    times = require_increasing("times_s", [0, 1, 3])
+    assert isinstance(times, np.ndarray) and times.dtype == np.float64
+    assert require_increasing("times_s", 2 * np.ones(1)).tolist() == [2]
+    for bad in ([0, np.nan, 2], [np.nan], [1, np.inf], [0, 1, 1], [1, 0]):
+        with pytest.raises(ValueError, match="times_s must be finite and strictly"):
+            require_increasing("times_s", bad)
+    for bad in ([], 3.0, np.ones((2, 2))):
+        with pytest.raises(ValueError, match="times_s must be a nonempty 1D array"):
+            require_increasing("times_s", bad)
+    assert jax.jit(lambda t: require_increasing("t", t) * 2)(jnp.ones(2)).tolist() == [
+        2,
+        2,
+    ]
+
+
+def test_refuse_if():
+    """Fails if a fault passes, on the host or in a compiled function."""
+    assert refuse_if(False, 2.0, "no") == 2.0
+    with pytest.raises(ValueError, match="too far"):
+        refuse_if(np.array([False, True]), 2.0, "too far")
+    compiled = jax.jit(lambda x: refuse_if(x > 1, x, "too far"))
+    assert compiled(jnp.ones(2)).tolist() == [1, 1]
+    with pytest.raises(Exception, match="too far"):
+        compiled(jnp.array([0.0, 2.0]))
+
+
+@pytest.mark.float64_only(reason="the point is the conversion to 64 bits")
+def test_as_float64_widens_and_is_strong():
+    """Fails if a narrow or weak value keeps its type, or a complex one is cut."""
+    for value in (1, 0.5, np.float32(0.5), jnp.float32(0.5), [0.5, 1]):
+        wide = as_float64(value)
+        assert wide.dtype == np.float64 and not wide.weak_type
+    with pytest.raises(TypeError, match="complex"):
+        as_float64(1j)
 
 
 def test_leaf_converters(precision):

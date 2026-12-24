@@ -62,7 +62,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from hwoutils.leaves import HostTable, is_traced
+from hwoutils.leaves import HostTable, is_key, is_traced
 from hwoutils.model_paths import _index, _key, _segments
 from hwoutils.precision import float_dtype
 from hwoutils.provenance import UnverifiedWarning, _array_buffer
@@ -228,10 +228,6 @@ def _x64() -> bool:
     return float_dtype() == np.float64
 
 
-def _is_key(x: Any) -> bool:
-    return jax.dtypes.issubdtype(x.dtype, jax.dtypes.prng_key)
-
-
 # ---------------------------------------------------------------- comparing
 
 
@@ -297,7 +293,7 @@ def _array_difference(a, b) -> str | None:
     if a.dtype != b.dtype or a.shape != b.shape:
         return f": {a.dtype}{list(a.shape)} and {b.dtype}{list(b.shape)}"
     if isinstance(a, jax.Array):
-        if _is_key(a):
+        if is_key(a):
             a, b = jax.random.key_data(a), jax.random.key_data(b)
         if a.weak_type != b.weak_type:
             return f": weak type {a.weak_type} and {b.weak_type}"
@@ -484,7 +480,7 @@ class _Writer:
             if is_traced(x):
                 return self.refuse(where, "a traced value; save outside jit")
             entry["as"] = "jax"
-            if _is_key(x):
+            if is_key(x):
                 entry["as"], entry["impl"] = "key", str(jax.random.key_impl(x))
             elif x.weak_type:
                 entry["weak"] = True
@@ -526,7 +522,7 @@ def _dtype_name(dtype: np.dtype) -> str:
 
 def _host(x: Any) -> np.ndarray:
     """Return the values of an array on the host, as plain NumPy can write them."""
-    if isinstance(x, jax.Array) and _is_key(x):
+    if is_key(x):
         x = jax.random.key_data(x)
     x = np.asarray(x)
     return x.view(f"u{x.dtype.itemsize}") if _is_extra(x.dtype) else x

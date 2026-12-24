@@ -14,6 +14,7 @@ from hwoutils.status import (
     as_status,
     is_left_out,
     is_unknown,
+    nonfinite_status,
     status_names,
 )
 
@@ -81,3 +82,10 @@ def test_words_are_stored_in_32_bits_and_read_as_names():
     assert status_names(top) == ("bit 31",) and status_names(0) == ()
     with pytest.raises(ValueError, match="scalar"):
         status_names([1, 2])
+
+
+def test_values_that_are_not_finite_are_marked():
+    """Fails if NaN or either infinity passes, or the word is not of 32 bits."""
+    words = jax.jit(nonfinite_status)(np.array([1.0, np.nan, np.inf, -np.inf]))
+    assert words.dtype == np.int32
+    assert words.tolist() == [0, NONFINITE, NONFINITE, NONFINITE]

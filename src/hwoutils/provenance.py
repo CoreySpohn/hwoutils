@@ -3,18 +3,19 @@
 import dataclasses
 import enum
 import inspect
+import os
 import re
 import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from math import isnan
 from typing import NamedTuple
 
 import jax
 import numpy as np
 
-from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_traced
+from hwoutils.leaves import HostGrid, HostTable, is_concrete, is_key, is_traced
 
 Stamps = tuple[tuple[str, str], ...]
 UNKNOWN = "unknown"
@@ -48,6 +49,19 @@ class Digest:
         """Refuse incomplete or noncanonical digests."""
         if not isinstance(self.hex, str) or _SHA256.fullmatch(self.hex) is None:
             raise ValueError("digest hex must contain 64 lowercase hexadecimal digits")
+
+
+def file_sha256(path: str | os.PathLike) -> str:
+    """Return the SHA-256 of the bytes of a file, read in blocks.
+
+    Args:
+        path: File to hash.
+
+    Returns:
+        The digest in lowercase hexadecimal.
+    """
+    with open(path, "rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
 
 
 def _array_buffer(array: np.ndarray) -> np.ndarray | bytes:
@@ -364,9 +378,7 @@ def _array_record(value, include_data):
     None for an array of objects, whose bytes are addresses.
     """
     impl = b""
-    if isinstance(value, jax.Array) and jax.dtypes.issubdtype(
-        value.dtype, jax.dtypes.prng_key
-    ):
+    if is_key(value):
         impl = str(jax.random.key_impl(value)).encode()
         value = jax.random.key_data(value)
     array = value if isinstance(value, jax.Array) else np.asarray(value)
