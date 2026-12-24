@@ -56,8 +56,7 @@ def _round_half_away_from_zero(a: Array) -> Array:
 
 def _nearest_indices_and_weights(coordinate: Array) -> list[tuple[Array, Array]]:
     index = _round_half_away_from_zero(coordinate).astype(jnp.int32)
-    weight = coordinate.dtype.type(1)
-    return [(index, weight)]
+    return [(index, 1)]  # no float weight, which would round a large integer
 
 
 def _linear_indices_and_weights(coordinate: Array) -> list[tuple[Array, Array]]:

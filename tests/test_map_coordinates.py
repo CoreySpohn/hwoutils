@@ -26,6 +26,12 @@ class TestInterpolationOrders:
         res_sp = ndimage.map_coordinates(self.f_src, self.coords, order=0)
         assert jnp.allclose(res_jax, res_sp)
 
+    def test_nearest_neighbor_keeps_a_large_integer(self):
+        """Fails if an integer passes through float32, which rounds above 2**24."""
+        image = jnp.asarray([2**24 + 1, 5], jnp.int32)
+        read = map_coordinates(image, [jnp.zeros(1, jnp.float32)], order=0)
+        assert read[0] == 2**24 + 1
+
     def test_linear(self):
         """Order 1 (linear/bilinear) should match SciPy."""
         res_jax = map_coordinates(self.f_src, self.coords, order=1)
