@@ -6,14 +6,16 @@ carries Python builtins. A NumPy or JAX scalar or array passed to
 tests silently drop from the count. Serial runs never notice.
 
 This plugin converts such values on the report with a public hook wrapper:
-anything array-like becomes ``.tolist()`` (a NumPy scalar becomes the matching
-Python scalar), so the junit properties stay readable and the key is unchanged.
+anything array-like, also inside a list, a tuple or a dict, becomes ``.tolist()``
+(a NumPy scalar becomes the matching Python scalar), so the junit properties stay
+readable and the key is unchanged.
 
 Pytest loads it through the installed entry point. Use
 ``-p hwoutils.testing.recorded_properties`` when automatic discovery is
 unavailable.
 """
 
+import jax
 import pytest
 
 
@@ -45,5 +47,5 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     report = outcome.get_result()
     report.user_properties = [
-        (key, _builtin(value)) for key, value in report.user_properties
+        (key, jax.tree.map(_builtin, value)) for key, value in report.user_properties
     ]
