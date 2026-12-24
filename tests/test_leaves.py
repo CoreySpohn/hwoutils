@@ -22,7 +22,6 @@ from hwoutils.jax_config import dtype_tag, float_dtype
 from hwoutils.leaves import (
     HostGrid,
     HostTable,
-    as_array_leaf,
     as_bulk_leaf,
     as_complex_leaf,
     as_float_leaf,
@@ -936,11 +935,14 @@ def test_require_range_names_the_argument_for_a_non_number(bad):
 
 def test_leaf_converters(precision):
     """Fails if an optional converter widens a pupil, loses masks or wraps counts."""
-    convert = optional(as_array_leaf)
+    convert = optional(as_leaf)
     assert convert(None) is None
     for dtype in (np.float32, np.complex64):
         pupil = jnp.ones(2, dtype=dtype)
         assert convert(pupil) is pupil
+    # So a model may hold it beside a leaf of as_float_leaf.
+    assert as_float_leaf(jnp.ones(2, jnp.float32)).dtype == np.float32
+    assert convert(jnp.ones(2, jnp.float16)).dtype == precision
     weak = convert(jnp.asarray(1.0))
     assert weak.dtype == precision and not weak.weak_type
     assert convert([True, False]).dtype == np.bool_

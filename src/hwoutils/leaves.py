@@ -284,8 +284,10 @@ def as_leaf(x: Any) -> jax.Array:
 
     Booleans stay boolean and integers stay integer, in JAX's canonical width;
     a concrete integer that does not fit that width is refused rather than
-    wrapped. Floats go to the active float dtype and complex values to the
-    active complex dtype. For indices, masks and generic data.
+    wrapped. Strong JAX arrays of float32 or float64 precision retain their
+    dtype, complex ones too, as under :func:`as_float_leaf`. Other floats go to
+    the active float dtype and other complex values to the active complex dtype.
+    For indices, masks, optical amplitudes and generic data.
 
     Args:
         x: The value to store.
@@ -298,8 +300,19 @@ def as_leaf(x: Any) -> jax.Array:
             fit the canonical integer dtype (int32 or uint32 without x64).
         TypeError: If ``x`` is a typed PRNG key; declare the field without a
             converter.
+        PrecisionError: If a strong input of 64-bit real precision requires x64.
     """
+    if _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact):
+        precision = jnp.finfo(x.dtype).dtype
+        if precision == np.float64:
+            require_float64("as_leaf")
+        if precision in (np.float32, np.float64):
+            return x
     return _as_leaf(x, float_dtype())
+
+
+as_array_leaf = as_leaf
+"""An older name of :func:`as_leaf`."""
 
 
 def _as_leaf(x, precision, *, bulk=False):
@@ -1129,23 +1142,6 @@ class HostGrid(HostTable):
         v = self._values
         span = f"{float(v[0])!r} to {float(v[-1])!r}" if v.size else "empty"
         return f"{type(self).__name__}({v.size} values, {span}, {self.digest})"
-
-
-def as_array_leaf(x: Any) -> jax.Array:
-    """Store an optical amplitude or discrete mask without changing its units.
-
-    Args:
-        x: Numeric array-like input, including complex fields or Boolean masks.
-
-    Returns:
-        A strong leaf preserving inexact device precision. Other values use
-        the checked kind and range conversion of as_leaf.
-    """
-    if _strong_array(x) and jnp.issubdtype(x.dtype, jnp.inexact):
-        if jnp.finfo(x.dtype).dtype == np.float64:
-            require_float64("as_array_leaf")
-        return x
-    return as_leaf(x)
 
 
 def optional(converter: Callable) -> Callable:

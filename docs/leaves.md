@@ -39,8 +39,8 @@ print(check_tree(disk))
 Python numbers, NumPy values, nested sequences, weak arrays, float16, bfloat16 and integers take
 the construction default (float64 with x64 enabled, float32 otherwise). `as_complex_leaf` applies
 the same rule with the matching complex dtype. Both converters require x64 when given a strong
-input with 64-bit real precision. `as_leaf` keeps the numeric kind and checks that an integer fits
-JAX's integer width.
+input with 64-bit real precision. `as_leaf` applies the same rule to numbers of any kind, keeps that
+kind and checks that an integer fits JAX's integer width.
 
 Declare a large real or complex table with `as_bulk_leaf` to preserve narrow storage. A float32 or
 complex64 table stays narrow under x64. Its reader uses `hwoutils.like(table, owner)` to cast it to
