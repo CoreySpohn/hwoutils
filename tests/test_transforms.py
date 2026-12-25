@@ -317,3 +317,13 @@ class TestRotateImage:
         rot = rotate_image(img, 180.0)
         iy, ix = jnp.unravel_index(jnp.argmax(rot), rot.shape)
         assert (int(iy), int(ix)) == (c + 3, c - 5)
+
+    def test_what_cannot_be_turned_is_refused(self):
+        """Fails if an uneven image is cut, or a center in one number is taken."""
+        for shape in ((4, 5), (0, 0), (4, 4, 4)):
+            with pytest.raises(ValueError, match="nonempty square"):
+                rotate_image(jnp.ones(shape), 10.0)
+        with pytest.raises(ValueError, match="center must contain"):
+            rotate_image(jnp.ones((4, 4)), 10.0, center=(1.0,))
+        with pytest.raises(ValueError, match="pad_factor"):
+            rotate_image(jnp.ones((4, 4)), 10.0, pad_factor=-0.5)
