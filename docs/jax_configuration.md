@@ -66,6 +66,27 @@ export JAX_ENABLE_X64=True
 export JAX_PLATFORMS=cpu
 ```
 
+### Keep compiled programs between sessions
+
+JAX compiles a function when it runs first, and forgets the program when Python ends. So
+every session waits again: 56 s for an example that makes a first image, and 188 s for
+one that fits two frames, on one core of a server. Two lines in the shell profile keep the
+programs in a folder:
+
+```bash
+export JAX_COMPILATION_CACHE_DIR=$HOME/.cache/jax
+export JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0
+```
+
+The second session then takes 26 s and 58 s, and its numbers are the same to the last
+bit. By default JAX keeps only what took a second to compile. Most programs here are
+small, and there are hundreds, so the second line counts too. The folder grows by 2 to
+15 MB for each script. It can be deleted at any time.
+
+A program belongs to one kind of processor and one version of JAX. If different machines
+share a home folder, give each its own. Keep the folder where nobody else can write: JAX
+runs what it finds there.
+
 ---
 
 ## Pytest precision lanes
