@@ -1,5 +1,6 @@
 """Tests for hwoutils.map_coordinates -- cubic spline interpolation."""
 
+import jax
 import jax.numpy as jnp
 import pytest
 from scipy import ndimage
@@ -149,7 +150,12 @@ class TestBoundaryModes:
     coords = (y_coords, x_coords)
 
     def test_constant_mode(self):
-        """'constant' mode with cval."""
+        """Fails if a fill leaks into the value or is lost from an edge slope."""
+
+        def uniform(x):
+            return map_coordinates(jnp.full(4, 3.0), [x], order=3, cval=3.0)
+
+        assert jax.grad(uniform)(0.0) == 0
         res_jax = map_coordinates(
             self.f_src, self.coords, order=1, mode="constant", cval=-99.0
         )

@@ -156,7 +156,9 @@ def _map_coordinates(
             all_valid = _nonempty_prod(validities) if validities else True
             # An exterior neighbour with zero weight adds nothing, so a NaN or
             # infinite cval cannot reach a sample at an edge pixel centre.
-            fill = jnp.where(weight == 0, jnp.zeros_like(cval), cval)
+            # Finite fills still contribute to the derivative of a zero tap.
+            skip = (weight == 0) & ~jnp.isfinite(cval)
+            fill = jnp.where(skip, jnp.zeros_like(cval), cval)
             contribution = jnp.where(all_valid, input_arr[tuple(indices)], fill)
 
         outputs.append(weight * contribution)
