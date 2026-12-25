@@ -161,8 +161,8 @@ class TestAngularConversions:
 
     def test_arcsec_to_rad_value(self):
         """1 arcsec = pi / (180 * 3600) rad."""
-        expected = jnp.pi / (180.0 * 3600.0)
-        assert jnp.isclose(conv.arcsec_to_rad(1.0), expected)
+        expected = np.pi / (180.0 * 3600.0)
+        np.testing.assert_allclose(conv.arcsec_to_rad(1.0), expected, rtol=1e-6)
 
     def test_mas_arcsec_roundtrip(self):
         """Verify mas to arcsec conversion is reversible."""

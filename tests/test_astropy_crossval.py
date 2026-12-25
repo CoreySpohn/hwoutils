@@ -17,29 +17,39 @@ class TestConstantsValidation:
 
     def test_speed_of_light(self):
         """Verify c is exact in SI."""
-        assert np.isclose(hwo_const.c, astropy_const.c.value, atol=1e-12)
+        np.testing.assert_allclose(hwo_const.c, astropy_const.c.value, rtol=1e-12)
 
     def test_planck_constant(self):
         """Verify h is exact in SI (2019 redefinition)."""
-        assert np.isclose(hwo_const.h, astropy_const.h.value, atol=1e-45)
+        np.testing.assert_allclose(hwo_const.h, astropy_const.h.value, rtol=1e-12)
 
     def test_boltzmann_constant(self):
         """Verify k_B is exact in SI (2019 redefinition)."""
-        assert np.isclose(hwo_const.k_B, astropy_const.k_B.value, atol=1e-35)
+        np.testing.assert_allclose(hwo_const.k_B, astropy_const.k_B.value, rtol=1e-12)
 
     def test_stefan_boltzmann(self):
         """Verify sigma_SB matches astropy."""
-        assert np.isclose(hwo_const.sigma_SB, astropy_const.sigma_sb.value, rtol=1e-12)
+        np.testing.assert_allclose(
+            hwo_const.sigma_SB, astropy_const.sigma_sb.value, rtol=1e-12
+        )
 
     def test_gravitational_constant(self):
-        """Verify G matches astropy."""
-        assert np.isclose(hwo_const.G_si, astropy_const.G.value, rtol=1e-12)
+        """Verify G matches astropy, in SI and in AU, kg and days."""
+        np.testing.assert_allclose(hwo_const.G_si, astropy_const.G.value, rtol=1e-12)
+        of_orbits = astropy_const.G.to_value(u.AU**3 / (u.kg * u.day**2))
+        np.testing.assert_allclose(hwo_const.G, of_orbits, rtol=1e-12)
 
     def test_masses(self):
         """Verify solar, Earth, and Jupiter masses match astropy."""
-        assert np.isclose(hwo_const.Msun2kg, astropy_const.M_sun.value, rtol=1e-12)
-        assert np.isclose(hwo_const.Mearth2kg, astropy_const.M_earth.value, rtol=1e-12)
-        assert np.isclose(hwo_const.Mjup2kg, astropy_const.M_jup.value, rtol=1e-12)
+        np.testing.assert_allclose(
+            hwo_const.Msun2kg, astropy_const.M_sun.value, rtol=1e-12
+        )
+        np.testing.assert_allclose(
+            hwo_const.Mearth2kg, astropy_const.M_earth.value, rtol=1e-12
+        )
+        np.testing.assert_allclose(
+            hwo_const.Mjup2kg, astropy_const.M_jup.value, rtol=1e-12
+        )
 
     def test_solar_gravitational_parameter(self):
         """Verify GM_SUN_AU3_PER_D2 is G times the solar mass."""
@@ -47,10 +57,14 @@ class TestConstantsValidation:
 
     def test_distances(self):
         """Verify AU, parsec, and Earth and solar radii match astropy."""
-        assert np.isclose(hwo_const.AU2m, astropy_const.au.value, rtol=1e-12)
-        assert np.isclose(hwo_const.pc2m, astropy_const.pc.value, rtol=1e-12)
-        assert np.isclose(hwo_const.Rearth2m, astropy_const.R_earth.value, rtol=1e-12)
-        assert np.isclose(hwo_const.Rsun2m, astropy_const.R_sun.value, rtol=1e-12)
+        np.testing.assert_allclose(hwo_const.AU2m, astropy_const.au.value, rtol=1e-12)
+        np.testing.assert_allclose(hwo_const.pc2m, astropy_const.pc.value, rtol=1e-12)
+        np.testing.assert_allclose(
+            hwo_const.Rearth2m, astropy_const.R_earth.value, rtol=1e-12
+        )
+        np.testing.assert_allclose(
+            hwo_const.Rsun2m, astropy_const.R_sun.value, rtol=1e-12
+        )
 
 
 # =============================================================================
@@ -74,7 +88,7 @@ class TestConversionsValidation:
         # hwoutils conversion
         hwo_flux = hwo_conv.jy_to_photons_per_nm_per_m2(1.0, 550.0)
 
-        assert np.isclose(hwo_flux, astropy_flux.value, rtol=1e-12)
+        np.testing.assert_allclose(hwo_flux, astropy_flux.value, rtol=1e-12)
 
     def test_mag_to_jy(self):
         """Cross-validate AB Magnitude to Jansky."""
@@ -83,7 +97,7 @@ class TestConversionsValidation:
 
         hwo_jy = hwo_conv.mag_to_flux_jy(15.0)
 
-        assert np.isclose(hwo_jy, astropy_jy.value, rtol=1e-12)
+        np.testing.assert_allclose(hwo_jy, astropy_jy.value, rtol=1e-12)
 
     def test_mjy_per_sr_to_jy(self):
         """Cross-validate a surface brightness times a pixel solid angle."""
