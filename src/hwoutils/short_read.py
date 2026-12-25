@@ -330,7 +330,9 @@ class ShortRead(eqx.Module):
         return self._held(jnp.asarray(x), 1) & self._held(jnp.asarray(y), 0)
 
     def _held(self, at, axis) -> Array:
-        rim = self.margin - _REGISTERED
+        # A place on the rim that was worked out in 32 bits is off by a few roundings.
+        slack = max(_REGISTERED, 4 * self.count[axis] * eps(jnp.result_type(at, 0.0)))
+        rim = self.margin - slack
         return (at >= rim) & (at <= self.count[axis] - 1 - rim)
 
     def near(self, at: ArrayLike, axis: int = 0) -> tuple[Array, Array]:

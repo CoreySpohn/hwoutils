@@ -205,6 +205,11 @@ def test_single_precision_loses_what_it_must():
     if jax.config.jax_enable_x64:
         assert_precision_closed(read, *map(np.float32, (samples, x, y)))
         precision_pair(read, (samples, x, y), bound=1e-5 * np.abs(samples).max())
+    # The rim itself, worked out from an angle and a step: it is 2.4e-7 samples off.
+    step = np.linspace(0.01, 1.0, 100, dtype=np.float32)
+    rim = np.float32(-16) * step / step + np.float32(23)
+    rim = np.concatenate((rim, np.float32([6.9999995, 39.000004])))
+    assert np.all(READ.holds(rim, np.full(rim.shape, 20, np.float32)))
 
 
 @pytest.mark.float64_only(reason="host quadrature is compared to 1e-8")
