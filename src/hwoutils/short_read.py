@@ -299,11 +299,29 @@ class ShortRead(eqx.Module):
     def _filter(self, axis) -> np.ndarray:
         return _matrix(self._kernel(axis), self.count[axis])
 
-    def filtered(self, samples: ArrayLike) -> Array:
-        """Return the table that :meth:`at` reads, of the same shape (..., y, x)."""
+    def filtered(self, samples: ArrayLike, known: np.ndarray | None = None) -> Array:
+        """Return the table that :meth:`at` reads, of the same shape (..., y, x).
+
+        Args:
+            samples: Real or complex samples, shape (..., y, x).
+            known: Which samples there are, fixed and of shape (y, x), or None for all.
+                A table over a disk needs no corners. The samples of each row and of
+                each column have to lie side by side. The others are not used, and the
+                room ends as far before them as before the end of a table. Lay a disk
+                ``sqrt(2) * margin`` samples larger than the places: they are then read
+                to twice :attr:`error`.
+        """
         samples = _ending_in(self.count, "samples", samples)
-        up, across = (like(self._filter(axis), samples) for axis in (0, 1))
-        return up @ samples @ across.T
+        if known is None:
+            up, across = (like(self._filter(axis), samples) for axis in (0, 1))
+            return up @ samples @ across.T
+        known = np.asarray(known, dtype=bool)
+        if known.shape != self.count:
+            raise ValueError(f"known must have the shape {self.count}")
+        across = like(_parts(self._kernel(1), known), samples)
+        up = like(_parts(self._kernel(0), known.T), samples)
+        part = jnp.einsum("ykx,...yx->...yk", across, samples)
+        return jnp.einsum("kjy,...yk->...jk", up, part)
 
     def holds(self, x: ArrayLike, y: ArrayLike) -> Array:
         """Return whether places lie in the room, those on its rim included."""
@@ -434,11 +452,24 @@ class ShortRead(eqx.Module):
         return [_figures(self._kernel(i), self.count[i], *rest) for i in (0, 1)]
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=256)
 def _matrix(kernel, count) -> np.ndarray:
     matrix = kernel.matrix(count)
     matrix.setflags(write=False)
     return matrix
+
+
+def _parts(kernel, known) -> np.ndarray:
+    """Return the filter of each line of a table (M, N) with gaps at its ends."""
+    filters = np.zeros((*known.shape, known.shape[1]))
+    for line, some in zip(filters, known, strict=True):
+        at = np.flatnonzero(some)
+        if at.size:
+            first, last = at[0], at[-1] + 1
+            if at.size < last - first:
+                raise ValueError("the known samples of a line must lie side by side")
+            line[first:last, first:last] = _matrix(kernel, at.size)
+    return filters
 
 
 @lru_cache(maxsize=64)

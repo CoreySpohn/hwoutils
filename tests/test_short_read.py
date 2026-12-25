@@ -75,6 +75,33 @@ def test_the_worst_wave_is_read_as_well_as_stated(read, most):
     assert read.error < 2 * most
 
 
+@pytest.mark.float64_only(reason="the error is below the rounding of 32 bits")
+def test_a_table_over_a_disk_needs_no_corners():
+    """Waves on a disk of points alone, read up to the margin before its edge.
+
+    A corner of the points of a read may come closer to the edge than to a straight end,
+    which costs up to twice the error (spike: 1.4 times).
+
+    Fails if a sample that is not known counts, or if the filters end at the end of the
+    table and not at the edge of the disk (0.3).
+    """
+    read = ShortRead(0.3, (61, 65))
+    y, x = np.indices(read.count)
+    away = np.hypot(x - 32, y - 30)
+    known, some = away <= 28.0, waves(read)
+    samples = np.where(known, values(some, x, y), np.nan)
+    samples = jnp.where(known, samples, 1e9)
+    turn, part = np.random.default_rng(0).uniform(0, 1, (2, 300))
+    out = (28 - np.sqrt(2) * read.margin) * np.where(turn < 0.5, 1, np.sqrt(part))
+    at = 32 + out * np.cos(9 * turn), 30 + out * np.sin(9 * turn)
+    missed = np.abs(read.at(read.filtered(samples, known), *at) - values(some, *at))
+    assert 0.1 * read.error < missed.max() < 2 * read.error
+    with pytest.raises(ValueError, match="side by side"):
+        read.filtered(samples, known & (away > 3))
+    with pytest.raises(ValueError, match="known must have"):
+        read.filtered(samples, known.T)
+
+
 @pytest.mark.float64_only(reason="reads cancel large coefficients of white noise")
 def test_white_noise_goes_into_a_value_as_stated():
     """Values of single samples of 1 give the weights, and their squares the noise.
