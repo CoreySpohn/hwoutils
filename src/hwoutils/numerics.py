@@ -239,7 +239,13 @@ def safe_norm(x, axis: int | tuple[int, ...] | None = -1) -> jax.Array:
     extreme &= (peak > 0) & jnp.isfinite(peak)
     # The reciprocal of a large peak is subnormal, and the CPU flushes it to zero.
     power = jnp.where(extreme, jnp.frexp(peak)[1], 0)
-    root = safe_sqrt(jnp.sum(jnp.ldexp(size, -power) ** 2, axis))
+    # abs(z) has singular curvature at a dark sample even if the rest of
+    # the field is bright. Square the scaled components separately.
+    if jnp.iscomplexobj(x):
+        square = jnp.ldexp(x.real, -power) ** 2 + jnp.ldexp(x.imag, -power) ** 2
+    else:
+        square = jnp.ldexp(size, -power) ** 2
+    root = safe_sqrt(jnp.sum(square, axis))
     return jnp.ldexp(root, jnp.squeeze(power, axis))
 
 

@@ -112,6 +112,12 @@ def test_safe_roots_have_values_and_slopes_everywhere(precision):
     np.testing.assert_allclose(numerics.safe_norm(z, axis=None) ** 2, 20, rtol=1e-6)
     np.testing.assert_allclose(numerics.safe_norm(z, axis=(0, 1)) ** 2, 20, rtol=1e-6)
 
+    # sqrt(1 + x**2) has unit curvature even at a dark complex sample.
+    def amplitude(x):
+        return numerics.safe_norm(jnp.array([1j, x]))
+
+    assert jax.hessian(amplitude)(0.0) == 1
+
     leg, other = jnp.asarray(x).T
     pair = jax.vmap(jax.value_and_grad(numerics.safe_hypot, argnums=(0, 1)))
     length, slope = pair(leg, other)
