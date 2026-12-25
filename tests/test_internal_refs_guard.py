@@ -67,14 +67,15 @@ def test_internal_reference_fails(tmp_path, capsys):
 
 
 def test_waiver_comment_allows(tmp_path):
-    """Mutation basis. Fails if the exact per-line waiver stops suppressing hits."""
+    """Mutation basis. Fails if a waiver does not free its line, or frees another."""
     path = tmp_path / "waived.py"
     content = "# see brain/notes\n"  # internal-ref-ok
-    path.write_text(content.rstrip() + f"  # {internal_refs.WAIVER}\n")
+    waived = content.rstrip() + f"  # {internal_refs.WAIVER}\n"
+    path.write_text(waived)
     assert internal_refs.scan_file(path) == []
     assert internal_refs.main([str(path)]) == 0
-    path.write_text(content)
-    assert len(internal_refs.scan_file(path)) == 1
+    path.write_text(waived + content)
+    assert [line for line, *_ in internal_refs.scan_file(path)] == [2]
 
 
 def test_tracked_but_deleted_file_is_ignored(tmp_path, monkeypatch):
