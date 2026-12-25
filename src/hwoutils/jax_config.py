@@ -14,13 +14,16 @@ from hwoutils.precision import float_dtype as float_dtype
 
 
 def set_platform(platform: str | None = None) -> None:
-    """Select the JAX compute platform (cpu, gpu, or tpu).
+    """Select the JAX compute platform.
 
-    Must be called before any JAX computation.
+    Must be called before any JAX computation; a later call is ignored.
 
     Args:
-        platform: One of ``'cpu'``, ``'gpu'``, or ``'tpu'``.
-            Defaults to the ``JAX_PLATFORMS`` environment variable,
+        platform: JAX's name of a platform, such as ``'cpu'``, ``'cuda'`` or
+            ``'tpu'``, or several with commas between them. JAX starts all of them
+            and uses the first. ``'gpu'`` stands for CUDA, ROCm and oneAPI together
+            and fails where one is missing; ``'cuda,cpu'`` takes an NVIDIA GPU if
+            there is one. Defaults to the ``JAX_PLATFORMS`` environment variable,
             or ``'cpu'`` if unset.
     """
     if platform is None:
