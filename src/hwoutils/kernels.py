@@ -8,7 +8,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
-from scipy.interpolate import CubicSpline
 from scipy.special import i0, i0e
 
 from hwoutils.leaves import HostGrid
@@ -90,6 +89,8 @@ def not_a_knot_operator(knots: ArrayLike | HostGrid) -> np.ndarray:
         displacement from the interval's left knot. Two knots give a line,
         three a parabola.
     """
+    from scipy.interpolate import CubicSpline  # a third of a second to import
+
     x = HostGrid(knots).values
     return np.ascontiguousarray(CubicSpline(x, np.eye(len(x))).c.transpose(1, 0, 2))
 
