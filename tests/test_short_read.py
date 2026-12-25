@@ -90,7 +90,6 @@ def test_a_table_over_a_disk_needs_no_corners():
     away = np.hypot(x - 32, y - 30)
     known, some = away <= 28.0, waves(read)
     samples = np.where(known, values(some, x, y), np.nan)
-    samples = jnp.where(known, samples, 1e9)
     turn, part = np.random.default_rng(0).uniform(0, 1, (2, 300))
     out = (28 - np.sqrt(2) * read.margin) * np.where(turn < 0.5, 1, np.sqrt(part))
     at = 32 + out * np.cos(9 * turn), 30 + out * np.sin(9 * turn)

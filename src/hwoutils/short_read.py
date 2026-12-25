@@ -38,6 +38,7 @@ _REACH = 8.0
 """Samples on each side that a filter takes, times ``1 - 2 * cycles``. With half of that
 the worst wave is read 100 times worse near the ends. With twice as many the noise of
 the samples grows there by factors of 10 to 1000."""
+_AT_ONCE = 2**21  # weights of filters, 16 MB of them
 _REGISTERED = 1e-9  # tol: algorithm, a place on the rim of the room, in samples
 
 
@@ -318,10 +319,10 @@ class ShortRead(eqx.Module):
         known = np.asarray(known, dtype=bool)
         if known.shape != self.count:
             raise ValueError(f"known must have the shape {self.count}")
-        across = like(_parts(self._kernel(1), known), samples)
-        up = like(_parts(self._kernel(0), known.T), samples)
-        part = jnp.einsum("ykx,...yx->...yk", across, samples)
-        return jnp.einsum("kjy,...yk->...jk", up, part)
+        samples = jnp.where(known, samples, jnp.zeros_like(samples))
+        part = _filter_lines(self._kernel(1), known, samples)
+        part = _filter_lines(self._kernel(0), known.T, jnp.swapaxes(part, -2, -1))
+        return jnp.swapaxes(part, -2, -1)
 
     def holds(self, x: ArrayLike, y: ArrayLike) -> Array:
         """Return whether places lie in the room, those on its rim included."""
@@ -452,14 +453,25 @@ class ShortRead(eqx.Module):
         return [_figures(self._kernel(i), self.count[i], *rest) for i in (0, 1)]
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=32)
 def _matrix(kernel, count) -> np.ndarray:
     matrix = kernel.matrix(count)
     matrix.setflags(write=False)
     return matrix
 
 
-def _parts(kernel, known) -> np.ndarray:
+def _filter_lines(kernel, known, samples) -> Array:
+    """Filter each line of a table (..., M, N) that has gaps at its ends."""
+    # The filters of all lines at once would be (M, N, N) numbers.
+    lines, parts = max(1, _AT_ONCE // known.shape[1] ** 2), []
+    for k in range(0, len(known), lines):
+        filters = like(_filters(kernel, known[k : k + lines]), samples)
+        some = samples[..., k : k + lines, :]
+        parts.append(jnp.einsum("mjn,...mn->...mj", filters, some))
+    return jnp.concatenate(parts, axis=-2)
+
+
+def _filters(kernel, known) -> np.ndarray:
     """Return the filter of each line of a table (M, N) with gaps at its ends."""
     filters = np.zeros((*known.shape, known.shape[1]))
     for line, some in zip(filters, known, strict=True):
