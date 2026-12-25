@@ -74,6 +74,7 @@ def test_configuration_compatibility():
     """Fails if either re-export loses the process setting or environment fallback."""
     script = """
 import os
+import jax
 from hwoutils import precision, jax_config
 assert precision.enable_x64 is jax_config.enable_x64
 assert precision.float_dtype is jax_config.float_dtype
@@ -87,6 +88,10 @@ for word in ("0", "False", "off", "n", "NO"):
     os.environ["JAX_ENABLE_X64"] = word
     jax_config.enable_x64(False)
     assert precision.float_dtype().itemsize == 4
+os.environ["JAX_PLATFORMS"] = "cuda"
+for asked, given in ((None, "cuda"), ("cpu", "cpu")):
+    jax_config.set_platform(asked)
+    assert jax.config.jax_platforms == given
 """
     env = os.environ.copy()
     env.pop("JAX_ENABLE_X64", None)
