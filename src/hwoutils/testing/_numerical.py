@@ -10,9 +10,9 @@ import numpy as np
 from jax.extend.core import ClosedJaxpr, Jaxpr
 from jax.extend.source_info_util import SourceInfo, summarize
 
-from hwoutils.leaves import canonical, require_range
+from hwoutils.leaves import canonical, is_traced, require_range
 from hwoutils.numerics import roundoff
-from hwoutils.precision import require_float64
+from hwoutils.precision import float_dtype, require_float64
 
 _WIDE_DTYPES = {np.dtype("float64"), np.dtype("complex128")}
 
@@ -25,9 +25,15 @@ def ulps(n: int, like: jax.typing.ArrayLike) -> jax.Array:
         like: Scalar or array setting the scale and dtype.
 
     Returns:
-        Absolute roundoff bound from :func:`hwoutils.numerics.roundoff`.
+        Absolute roundoff bound of :func:`hwoutils.numerics.roundoff`. A known value is
+        worked out in NumPy, so that a tolerance costs no compiled program.
     """
-    return roundoff(jnp.abs(like), n_ops=n)
+    if is_traced(like) or is_traced(n):
+        return roundoff(jnp.abs(like), n_ops=n)
+    size = np.abs(np.asarray(like))
+    known = np.issubdtype(size.dtype, np.floating)
+    dtype = jax.dtypes.canonicalize_dtype(size.dtype) if known else float_dtype()
+    return np.asarray(n, dtype) * np.finfo(dtype).eps * size.astype(dtype)
 
 
 def _subjaxprs(value) -> Iterator[Jaxpr]:
