@@ -59,6 +59,7 @@ __all__ = [
     "as_array_leaf",
     "as_bulk_leaf",
     "as_complex_leaf",
+    "as_float64",
     "as_float_leaf",
     "as_leaf",
     "canonical",
@@ -67,11 +68,14 @@ __all__ = [
     "is_concrete",
     "is_data",
     "is_foreign",
+    "is_key",
     "is_none",
     "is_owned",
     "is_param",
     "is_traced",
     "optional",
+    "refuse_if",
+    "require_increasing",
     "require_range",
     "require_tree",
 ]
@@ -140,9 +144,21 @@ def is_traced(x: Any) -> bool:
     return isinstance(x, jax.core.Tracer)
 
 
-def _refuse_key(x, helper: str) -> None:
+def is_key(x: Any) -> bool:
+    """Return True for an array of typed PRNG keys, which are not numbers.
+
+    Args:
+        x: Any value.
+
+    Returns:
+        Whether it has a dtype, and that is one of a key.
+    """
     dtype = getattr(x, "dtype", None)
-    if dtype is not None and jax.dtypes.issubdtype(dtype, jax.dtypes.prng_key):
+    return dtype is not None and jax.dtypes.issubdtype(dtype, jax.dtypes.prng_key)
+
+
+def _refuse_key(x, helper: str) -> None:
+    if is_key(x):
         raise TypeError(
             "a typed PRNG key is not a number; declare the field without a "
             f"converter (a key is already a valid leaf) instead of {helper}"
@@ -234,6 +250,26 @@ def as_float_leaf(x: Any) -> jax.Array:
             require_float64("as_float_leaf")
         return x
     return _cast_inexact(x, source, float_dtype())
+
+
+def as_float64(x: Any) -> jax.Array:
+    """Convert a real value to a strong float64 array, widening a narrower one.
+
+    For the entry of code that needs 64 bits, such as a sum over many pixels or a log
+    density.
+
+    Args:
+        x: The value to convert.
+
+    Returns:
+        A strongly typed float64 JAX array.
+
+    Raises:
+        PrecisionError: If x64 is not enabled.
+        TypeError: If the input is complex or a typed PRNG key.
+    """
+    require_float64("as_float64")
+    return as_float_leaf(x).astype(float_dtype())
 
 
 def as_complex_leaf(x: Any) -> jax.Array:
@@ -474,7 +510,7 @@ def _violation(path, leaf, allowed: bool) -> LeafViolation | None:
         return LeafViolation(name, kind, "", "Python number leaf")
     if not isinstance(leaf, jax.Array | jax.core.Tracer):
         return None
-    if jax.dtypes.issubdtype(leaf.dtype, jax.dtypes.prng_key):
+    if is_key(leaf):
         return None
     dtype = np.dtype(leaf.dtype)
     if getattr(leaf, "weak_type", False):
@@ -587,9 +623,7 @@ def require_tree(
 
 
 def _is_number(x) -> bool:
-    if isinstance(x, jax.Array) and jax.dtypes.issubdtype(x.dtype, jax.dtypes.prng_key):
-        return False
-    return is_data(x) or isinstance(x, _PYTHON_NUMBERS)
+    return isinstance(x, _PYTHON_NUMBERS) or (is_data(x) and not is_key(x))
 
 
 def canonical(
@@ -773,6 +807,54 @@ def _require_range_leaf(name, leaf, low, high, open_low, open_high):
         left = "(" if open_low or np.isinf(low) else "["
         right = ")" if open_high or np.isinf(high) else "]"
         raise ValueError(f"{name} must be finite and in {left}{low}, {high}{right}")
+
+
+def require_increasing(name: str, value: Any) -> Any:
+    """Refuse concrete values that are not finite, strictly increasing and 1D.
+
+    A traced value is not checked, as by :func:`require_range`.
+
+    Args:
+        name: The parameter name used in the message.
+        value: At least one number, such as times or the knots of a table.
+
+    Returns:
+        The values as a float64 NumPy array, or a traced value as it is.
+
+    Raises:
+        ValueError: If the values are empty, not 1D, not finite or do not increase.
+    """
+    if not is_concrete(value):
+        return value
+    array = np.asarray(value, dtype=np.float64)
+    if array.ndim != 1 or not array.size:
+        raise ValueError(f"{name} must be a nonempty 1D array, got shape {array.shape}")
+    if not (np.all(np.isfinite(array)) and np.all(np.diff(array) > 0)):
+        raise ValueError(f"{name} must be finite and strictly increasing")
+    return array
+
+
+def refuse_if(fault: Any, value: Any, why: str) -> Any:
+    """Return a value, and refuse a fault: now if it is known, or when a program runs.
+
+    Args:
+        fault: Boolean, or an array of them of which none may be true.
+        value: Array or pytree of arrays to return. Use the returned one: under a trace
+            the check hangs on it.
+        why: The message of the error.
+
+    Returns:
+        The value.
+
+    Raises:
+        ValueError: If the fault is concrete and true. A traced one raises an error when
+            the compiled function runs.
+    """
+    if not is_concrete(fault):
+        return eqx.error_if(value, fault, why)
+    if np.any(np.asarray(fault)):
+        raise ValueError(why)
+    return value
 
 
 class HostTable:

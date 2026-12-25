@@ -1,5 +1,6 @@
 """Floating-point error bounds and host comparisons for structural decisions."""
 
+import math
 from typing import overload
 
 import jax
@@ -203,23 +204,79 @@ def safe_sqrt(x) -> jax.Array:
     return jnp.where(zero, 0, jnp.sqrt(jnp.where(zero, 1, x)))
 
 
-def safe_norm(x, axis: int = -1) -> jax.Array:
-    """Return the length of vectors, with a derivative of zero at the zero vector.
-
-    The vector is divided by its largest entry first, so that no square leaves the
-    range of the dtype.
+def safe_hypot(x, y) -> jax.Array:
+    """Return ``hypot(x, y)``, with a derivative of zero where both are zero.
 
     Args:
-        x: Real vectors.
-        axis: The axis along which the entries of one vector lie.
+        x: Real values.
+        y: Real values in the same unit, broadcast against ``x``.
 
     Returns:
-        Lengths, one axis less than ``x``.
+        Lengths of the vectors ``(x, y)``.
     """
-    peak = jax.lax.stop_gradient(jnp.max(jnp.abs(x), axis, keepdims=True, initial=0))
-    peak = jnp.where((peak > 0) & jnp.isfinite(peak), peak, 1)
-    scaled = safe_sqrt(jnp.sum((x / peak) ** 2, axis))
-    return jnp.squeeze(peak, axis) * scaled
+    zero = (x == 0) & (y == 0)
+    return jnp.where(zero, 0, jnp.hypot(jnp.where(zero, 1, x), y))
+
+
+def safe_norm(x, axis: int | tuple[int, ...] | None = -1) -> jax.Array:
+    """Return the length of vectors, with a derivative of zero at the zero vector.
+
+    Where a square would leave the range of the dtype, the entries are scaled by a power
+    of two first, which is exact.
+
+    Args:
+        x: Floating or complex values.
+        axis: The axes along which the entries of one vector lie, None for all.
+
+    Returns:
+        Real lengths, without these axes.
+    """
+    size = jnp.abs(x)
+    peak = jnp.max(size, axis, keepdims=True, initial=0)
+    limits = jnp.finfo(size.dtype)
+    extreme = peak < math.sqrt(limits.tiny)
+    extreme |= peak >= math.sqrt(float(limits.max) / max(size.size, 1))
+    extreme &= (peak > 0) & jnp.isfinite(peak)
+    # The reciprocal of a large peak is subnormal, and the CPU flushes it to zero.
+    power = jnp.where(extreme, jnp.frexp(peak)[1], 0)
+    root = safe_sqrt(jnp.sum(jnp.ldexp(size, -power) ** 2, axis))
+    return jnp.ldexp(root, jnp.squeeze(power, axis))
+
+
+def split_host(x, dtype=np.float32) -> tuple[np.ndarray, np.ndarray]:
+    """Split host float64 values into the nearest narrower number and the rest.
+
+    A date or a phase loses its last digits in float32. The two parts keep them, and
+    code that subtracts the first part from a near value and then the rest is exact.
+
+    Args:
+        x: Concrete real values.
+        dtype: Floating dtype of the first part.
+
+    Returns:
+        The values rounded to ``dtype``, and what is left, in float64. The rest is zero
+        where a value is not finite. The sum is ``x``.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    high = x.astype(dtype)
+    return high, np.subtract(x, high, where=np.isfinite(x), out=np.zeros_like(x))
+
+
+def round_up(x, dtype=np.float32) -> np.ndarray:
+    """Round host float64 values to the next number of a narrower dtype, not below.
+
+    A bound that is rounded this way still holds. Round down with
+    ``-round_up(-x, dtype)``.
+
+    Args:
+        x: Concrete real values.
+        dtype: Floating dtype of the result.
+
+    Returns:
+        The smallest numbers of ``dtype`` at or above ``x``.
+    """
+    near = np.asarray(x, dtype=dtype)
+    return np.where(near < x, np.nextafter(near, near.dtype.type(np.inf)), near)
 
 
 def is_uniform(axis, *, ulps=8) -> bool:

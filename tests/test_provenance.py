@@ -719,3 +719,14 @@ print(p.stamp_tree(facts,coverage="full",label="example",producer_version="1"))
     for unknown in (lambda: 0, closure, partial(prov.stamp_value, label="x")):
         with pytest.raises(TypeError, match="declared identity"):
             stamp(unknown, producer_version="1")
+
+
+def test_file_sha256_is_that_of_its_bytes(tmp_path):
+    """Fails if a block is left out. Truth: the digest of "abc" in FIPS 180-4."""
+    path = tmp_path / "abc"
+    path.write_bytes(b"abc")
+    assert prov.file_sha256(path) == (
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+    path.write_bytes(b"0123456789" * 300_000)
+    assert prov.file_sha256(str(path)) == hashlib.sha256(path.read_bytes()).hexdigest()

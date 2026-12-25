@@ -18,13 +18,12 @@ its kind and a comment with the library that finds the reason and what it means.
 
 import enum
 
-import equinox as eqx
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
 from jax.typing import ArrayLike
 
-from hwoutils.leaves import is_concrete
+from hwoutils.leaves import is_concrete, refuse_if
 
 LEFT_OUT_BITS = 0x00FF0000
 """The bits, 16 to 23, that report something left out and do not stop a read."""
@@ -156,11 +155,20 @@ def as_status(words: ArrayLike) -> Array:
         raise TypeError("status must hold integer words, with 0 for known")
     if words.dtype.itemsize > 4:
         lost = abs(words >> 31) > 1
-        if not is_concrete(words):
-            words = eqx.error_if(words, lost, "a status word must fit in 32 bits")
-        elif np.any(lost):
-            raise ValueError("a status word must fit in 32 bits")
+        words = refuse_if(lost, words, "a status word must fit in 32 bits")
     return jnp.asarray(words.astype(np.int32))
+
+
+def nonfinite_status(values: ArrayLike) -> Array:
+    """Return ``NONFINITE`` where a value is NaN or infinite, and 0 elsewhere.
+
+    Args:
+        values: Numbers of any shape.
+
+    Returns:
+        Status words, int32, of the shape of ``values``.
+    """
+    return jnp.where(jnp.isfinite(values), 0, NONFINITE).astype(jnp.int32)
 
 
 def status_names(status: int) -> tuple[str, ...]:

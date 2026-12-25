@@ -22,7 +22,7 @@ import pytest
 from hwoutils import files
 from hwoutils.epoch import Epoch
 from hwoutils.files import FileError, difference, load, origins, save
-from hwoutils.leaves import HostGrid, HostTable, as_float_leaf
+from hwoutils.leaves import HostGrid, HostTable, as_float_leaf, is_key
 from hwoutils.model_paths import resolve
 from hwoutils.provenance import UnverifiedWarning
 
@@ -152,7 +152,7 @@ def test_a_tree_comes_back_equal_to_the_last_bit(path):
     assert ours[1] == theirs[1]
     for a, b in zip(ours[0], theirs[0], strict=True):
         assert type(a) is type(b)
-        if eqx.is_array(a) and not files._is_key(a):
+        if eqx.is_array(a) and not is_key(a):
             assert a.dtype == b.dtype and np.asarray(a).tobytes() == b.tobytes()
 
     assert back["shared"][0] is back["shared"][1]["again"]

@@ -27,13 +27,13 @@ they hold, and each name states its unit in its form:
 
 | Group | Names |
 | --- | --- |
-| Mathematical | `two_pi`, `GAUSSIAN_FWHM_FACTOR` |
-| Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `G`, `Jy` |
+| Mathematical | `two_pi`, `log_sqrt_2pi`, `GAUSSIAN_FWHM_FACTOR` |
+| Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `G`, `Jy`, `bar2dyn_cm2` |
 | Photometric zero points | `AB_ZERO_POINT_JY`, `JOHNSON_V_VEGA_ZERO_POINT_JY` |
-| Length | `nm2m`, `m2nm`, `um2m`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m` |
+| Length | `nm2m`, `m2nm`, `um2m`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m`, `PLANCK_C2_UM_K` |
 | Mass | `Msun2kg`, `Mearth2kg`, `Mjup2kg`, `GM_SUN_AU3_PER_D2` |
-| Angle | `rad2arcsec`, `arcsec2rad`, `mas2arcsec`, `arcsec2mas`, `deg2rad`, `rad2deg` |
-| Time | `d2s`, `yr2d`, `yr2s`, `J2000_JD`, `MJD_ZERO_JD` |
+| Angle | `rad2arcsec`, `arcsec2rad`, `mas2arcsec`, `arcsec2mas`, `deg2rad`, `rad2deg`, `deg2arcsec`, `arcmin2arcsec` |
+| Time | `d2s`, `hour2s`, `yr2d`, `yr2s`, `J2000_JD`, `MJD_ZERO_JD` |
 
 A name such as `AU2m` reads "AU to metres": multiply a length in AU by it to get
 metres.

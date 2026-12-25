@@ -127,7 +127,7 @@ def mag_to_flux_jy(mag):
     Returns:
         Flux density [Jy].
     """
-    return AB_ZERO_POINT_JY * 10.0 ** (-0.4 * mag)
+    return AB_ZERO_POINT_JY * delta_mag_to_contrast(mag)
 
 
 def contrast_to_delta_mag(contrast):
@@ -350,10 +350,7 @@ def arcsec_to_lambda_d(angle_arcsec, wavelength_nm, diameter_m):
     Returns:
         Angular separation in lambda/D.
     """
-    angle_rad = angle_arcsec * const.arcsec2rad
-    wavelength_m = wavelength_nm * const.nm2m
-    lambda_d_rad = wavelength_m / diameter_m
-    return angle_rad / lambda_d_rad
+    return arcsec_to_rad(angle_arcsec) / (wavelength_nm * const.nm2m / diameter_m)
 
 
 def lambda_d_to_arcsec(angle_lambda_d, wavelength_nm, diameter_m):
@@ -367,15 +364,7 @@ def lambda_d_to_arcsec(angle_lambda_d, wavelength_nm, diameter_m):
     Returns:
         Angular separation in arcseconds.
     """
-    wavelength_m = wavelength_nm * const.nm2m
-    lambda_d_rad = wavelength_m / diameter_m
-    angle_rad = angle_lambda_d * lambda_d_rad
-    return angle_rad * const.rad2arcsec
-
-
-# ---------------------------------------------------------------------------
-# Mass conversions
-# ---------------------------------------------------------------------------
+    return rad_to_arcsec(angle_lambda_d * (wavelength_nm * const.nm2m / diameter_m))
 
 
 # ---------------------------------------------------------------------------

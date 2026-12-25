@@ -107,7 +107,39 @@ def test_safe_roots_have_values_and_slopes_everywhere(precision):
     assert length[3] == 0 and not slope[3].any()
     np.testing.assert_array_equal(numerics.safe_norm(x.T, axis=0), length)
     assert numerics.safe_norm(jnp.array([jnp.inf, 1.0])) == jnp.inf
+    # Every axis at once, with complex entries of squared size 2, 4, 4 and 10.
+    z = jnp.array([[1 + 1j, 2], [2j, 3 - 1j]])
+    np.testing.assert_allclose(numerics.safe_norm(z, axis=None) ** 2, 20, rtol=1e-6)
+    np.testing.assert_allclose(numerics.safe_norm(z, axis=(0, 1)) ** 2, 20, rtol=1e-6)
+
+    leg, other = jnp.asarray(x).T
+    pair = jax.vmap(jax.value_and_grad(numerics.safe_hypot, argnums=(0, 1)))
+    length, slope = pair(leg, other)
+    np.testing.assert_allclose(length[:3] / sizes, 5, rtol=4 * info.eps)
+    np.testing.assert_allclose(slope[0][:3], 0.6, rtol=4 * info.eps)
+    assert length[3] == slope[0][3] == slope[1][3] == 0
+    assert jax.grad(numerics.safe_hypot)(0.0, 0.0) == 0
 
     root = jax.vmap(jax.value_and_grad(numerics.safe_sqrt))
     value, slope = root(jnp.array([0, 4], dtype=precision))
     assert value.tolist() == [0, 2] and slope.tolist() == [0, 0.25]
+
+
+def test_host_values_in_two_parts_and_rounded_up():
+    """Fails if a digit of a date is lost, or a bound is rounded below its value.
+
+    Truth: the exact sum of the parts in float64, and the spacing of float32 numbers.
+    """
+    dates = np.array([2461000.123456789, -0.1, 16777217.0, 0.5, np.inf, np.nan])
+    high, rest = numerics.split_host(dates)
+    assert high.dtype == np.float32 and rest.dtype == np.float64
+    np.testing.assert_array_equal(high + rest, dates)
+    assert rest[2] == 1 and rest[3:].tolist() == [0, 0, 0]
+    assert numerics.split_host(0.1, np.float64)[1] == 0
+
+    up = numerics.round_up(dates)
+    assert up.dtype == np.float32
+    np.testing.assert_array_equal(up[2:], [16777218, 0.5, np.inf, np.nan])
+    down = -numerics.round_up(-dates)
+    np.testing.assert_array_equal(up[:3] - down[:3], np.spacing(np.abs(down[:3])))
+    assert np.all((down[:3] < dates[:3]) & (dates[:3] < up[:3]))

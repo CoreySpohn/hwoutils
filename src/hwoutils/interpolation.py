@@ -2,13 +2,13 @@
 
 import functools
 
-import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 
-from hwoutils.leaves import HostGrid, holds_tracer, is_traced
+from hwoutils.leaves import HostGrid, holds_tracer, is_traced, refuse_if
+from hwoutils.numerics import round_up, split_host
 from hwoutils.precision import promoted_dtype
 
 
@@ -42,19 +42,12 @@ def host_knot_coordinates(knots, dtype):
         raise ValueError(
             f"host_knot_coordinates needs a NumPy floating dtype, got {dtype}."
         )
-    anchor = knots.astype(dtype)
-    residual = knots - anchor
-    following = np.nextafter(anchor, dtype.type(np.inf))
-    preceding = np.nextafter(anchor[-1], dtype.type(-np.inf))
-    # Compare against the first representable query on or above each knot
-    # and the last representable query on or below the upper endpoint.
-    lower = np.where(residual > 0, following, anchor)
-    upper = preceding if residual[-1] < 0 else anchor[-1]
+    anchor, residual = split_host(knots, dtype)
     return (
         jnp.asarray(anchor),
         jnp.asarray(residual, dtype=dtype),
-        jnp.asarray(lower),
-        jnp.asarray(upper),
+        jnp.asarray(round_up(knots, dtype)),
+        jnp.asarray(-round_up(-knots[-1], dtype)),
         jnp.asarray(residual == 0),
     )
 
@@ -147,9 +140,8 @@ def _host_places(x, knots, dtype):
 
 def _split_query(x, dtype):
     """Split host queries into a working part, the rest and a key for comparisons."""
-    high = x.astype(dtype)
-    low = np.subtract(x, high, where=np.isfinite(x), out=np.zeros_like(high))
-    return high, low, np.where(x < high, np.nextafter(high, dtype.type(-np.inf)), high)
+    high, low = split_host(x, dtype)
+    return high, low.astype(dtype), -round_up(-x, dtype)
 
 
 def _places(x, knots, dtype):
@@ -258,9 +250,5 @@ def _interp_axis(x, xp, fp, axis, pointwise, left, right):
     value, below, above = _read(places, samples, fills, policies, pointwise)
     for policy, mask in zip(policies, (below, above), strict=True):
         if policy == "raise":
-            message = "Query outside knot range."
-            if is_traced(mask):
-                value = eqx.error_if(value, jnp.any(mask), message)
-            elif np.any(mask):
-                raise ValueError(message)
+            value = refuse_if(mask, value, "Query outside knot range.")
     return value

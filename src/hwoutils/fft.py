@@ -63,6 +63,18 @@ def fft_shear_setup(image, pad_factor=_DEFAULT_PAD_FACTOR):
     return x_freqs, x_dists, y_freqs, y_dists
 
 
+def _fft_shear(image, factor, freqs, dists, axis, pad_factor):
+    """Shift each line along an axis by the factor times its distance."""
+    n_pad = get_pad_info(image, pad_factor)
+    padded = jnp.pad(image, n_pad, mode="constant")
+    padded = jnp.fft.fft(padded, axis=axis)
+    padded = jnp.exp(-2j * jnp.pi * factor * freqs * dists) * padded
+    padded = jnp.fft.ifft(padded, axis=axis)
+    if not jnp.iscomplexobj(image):
+        padded = padded.real
+    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+
+
 def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=_DEFAULT_PAD_FACTOR):
     """Shear an image along the x-axis via a Fourier-domain phase ramp.
 
@@ -78,14 +90,7 @@ def fft_shear_x(image, shear_factor, x_freqs, x_dists, pad_factor=_DEFAULT_PAD_F
         taken after inversion, choosing the cosine interpolant at the even
         grid's Nyquist frequency. Complex input retains its imaginary part.
     """
-    n_pad = get_pad_info(image, pad_factor)
-    padded = jnp.pad(image, n_pad, mode="constant")
-    padded = jnp.fft.fft(padded, axis=1)
-    padded = jnp.exp(-2j * jnp.pi * shear_factor * x_freqs * x_dists) * padded
-    padded = jnp.fft.ifft(padded, axis=1)
-    if not jnp.iscomplexobj(image):
-        padded = padded.real
-    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+    return _fft_shear(image, shear_factor, x_freqs, x_dists, 1, pad_factor)
 
 
 def fft_shear_y(image, shear_factor, y_freqs, y_dists, pad_factor=_DEFAULT_PAD_FACTOR):
@@ -102,11 +107,4 @@ def fft_shear_y(image, shear_factor, y_freqs, y_dists, pad_factor=_DEFAULT_PAD_F
         Sheared image, same shape as input. Real input uses the same Nyquist
         cosine convention as ``fft_shear_x``.
     """
-    n_pad = get_pad_info(image, pad_factor)
-    padded = jnp.pad(image, n_pad, mode="constant")
-    padded = jnp.fft.fft(padded, axis=0)
-    padded = jnp.exp(-2j * jnp.pi * shear_factor * y_freqs * y_dists) * padded
-    padded = jnp.fft.ifft(padded, axis=0)
-    if not jnp.iscomplexobj(image):
-        padded = padded.real
-    return padded[n_pad : n_pad + image.shape[0], n_pad : n_pad + image.shape[1]]
+    return _fft_shear(image, shear_factor, y_freqs, y_dists, 0, pad_factor)

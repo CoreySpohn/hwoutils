@@ -4,16 +4,15 @@ import math
 
 import jax.numpy as jnp
 
-from hwoutils.constants import c, h, k_B, nm2m, nm2um, um2m
+from hwoutils.constants import PLANCK_C2_UM_K, c, nm2m, nm2um, um2m
 
 # Micrometer arithmetic avoids tiny SI wavelength powers in float32 derivatives.
-_EXPONENT_UM_K = h * c / (k_B * um2m)
 _PHOTON_PREFACTOR = 2 * c * nm2m / um2m**4
 
 
 def _planck_exponent(wavelength_um, temperature_k):
     """Dimensionless inverse temperature at a wavelength in micrometers."""
-    return _EXPONENT_UM_K / (wavelength_um * jnp.asarray(temperature_k))
+    return PLANCK_C2_UM_K / (wavelength_um * jnp.asarray(temperature_k))
 
 
 def planck_photon_radiance(wavelength_nm, temperature_k):
@@ -66,4 +65,4 @@ def brightness_temperature(wavelength_nm, photon_radiance):
         - 4 * jnp.log(wavelength_um)
         - jnp.log(jnp.asarray(photon_radiance))
     )
-    return (_EXPONENT_UM_K / wavelength_um) / jnp.logaddexp(0.0, log_ratio)
+    return (PLANCK_C2_UM_K / wavelength_um) / jnp.logaddexp(0.0, log_ratio)

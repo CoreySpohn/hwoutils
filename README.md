@@ -11,7 +11,7 @@
 
 # hwoutils
 
-**hwoutils** is the shared utility foundation for the HWO direct imaging simulation suite. It provides physical constants, unit conversions and a reference epoch that need only NumPy, plus flux-conserving JAX image transforms behind the `jax` extra. It is used across:
+**hwoutils** is the shared utility foundation for the HWO direct imaging simulation suite. It provides physical constants, unit conversions and a reference epoch that need only NumPy, plus JAX image transforms behind the `jax` extra. It is used across:
 
 - **[yippy](https://github.com/CoreySpohn/yippy)**: Coronagraph performance modeling
 - **[orbix](https://github.com/CoreySpohn/orbix)**: Orbital dynamics and target scheduling
@@ -23,7 +23,7 @@
 
 - **Physical Constants**: Single source of truth for SI constants, conversion factors, and astronomical quantities
 - **Unit Conversions**: Conversion functions (angular, flux, distance, time) with zero astropy overhead; NumPy arrays and JAX arrays both work
-- **Image Transforms**: Flux-conserving resampling, sub-pixel shifts, and cubic spline interpolation
+- **Image Transforms**: Resampling at pixel centers, sub-pixel shifts and rotations, and cubic interpolation
 - **JAX Extra**: The image transforms are JIT-compilable, differentiable, and GPU-accelerated (`pip install "hwoutils[jax]"`)
 - **Model Paths**: Dotted paths that read and replace a node of a model (`hwoutils.model_paths`), behind the `jax` extra
 - **Files**: Any tree of models in one file that comes back equal to the last bit (`hwoutils.files`), behind the `jax` extra
