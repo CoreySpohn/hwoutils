@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.typing import ArrayLike
 from scipy.interpolate import CubicSpline
-from scipy.special import i0e
+from scipy.special import i0, i0e
 
 from hwoutils.leaves import HostGrid
 
@@ -127,14 +127,46 @@ def kaiser_sinc(u: ArrayLike, half: int, beta: ArrayLike, *, xp=jnp):
     return xp.where(active, xp.sinc(u) * window, 0.0)
 
 
+def kaiser_bessel(u: ArrayLike, points: int, beta: ArrayLike, *, xp=jnp):
+    """Evaluate a Kaiser-Bessel bump, the kernel of a short read.
+
+    It is ``I0(beta * sqrt(1 - (2 u / points)**2)) / I0(beta)`` for ``abs(u)`` below
+    ``points / 2``, and zero elsewhere. So it is cut at ``1 / I0(beta)`` and does not
+    fall to zero: a read jumps by about that share where its points change.
+
+    It does not interpolate. A read weighs filtered samples with it
+    (:mod:`hwoutils.short_read`) and never the samples themselves.
+
+    Args:
+        u: Distance from the read to each sample, in sample spacings.
+        points: Width of the bump, the number of samples that one read weighs.
+        beta: Shape of the bump. It broadcasts against ``u``.
+        xp: Array backend.
+
+    Returns:
+        Dimensionless weights with peak 1, shaped like ``u``.
+    """
+    half = points / 2.0
+    active = xp.abs(u) < half
+    inside = 1.0 - (u / half) ** 2
+    # A distance outside the bump must not reach the root, or its slope is NaN.
+    inside = xp.where(active, inside, xp.ones_like(inside))
+    if xp is np:
+        weights = i0(beta * np.sqrt(inside)) / i0(beta)
+    else:
+        # A whole number for beta would bring a tangent without a dtype into the rule.
+        shape = jnp.asarray(beta, dtype=jnp.result_type(inside, beta))
+        weights = i0_sqrt(inside, shape) / jnp.i0(beta)
+    return xp.where(active, weights, xp.zeros_like(weights))
+
+
 @jax.custom_jvp
 def i0_sqrt(inside: ArrayLike, beta: ArrayLike):
     """Evaluate ``I0(beta * sqrt(inside))``, smooth down to ``inside = 0``.
 
-    It is the numerator of a Kaiser window for ``inside = 1 - (u / half)**2``. The
-    function is a power series in ``inside``, but its derivatives through the root
-    cancel near zero. A kernel that is this window alone, without a sinc that vanishes
-    at its edge, needs them.
+    It is the numerator of :func:`kaiser_bessel` for ``inside = 1 - (2 u / points)**2``.
+    The function is a power series in ``inside``, but its derivatives through the root
+    cancel near zero, where that kernel ends without a sinc that vanishes.
 
     Args:
         inside: Values of zero or more, of a floating dtype.

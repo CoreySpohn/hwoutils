@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.test_util import check_grads
 from scipy.interpolate import CubicSpline
 from scipy.special import i1
 
@@ -152,3 +153,31 @@ def test_the_kaiser_numerator_keeps_its_slopes_at_the_edge():
     in_beta = jax.grad(k.i0_sqrt, 1)(jnp.array(0.7), jnp.array(3.0))
     root = np.sqrt(0.7)
     np.testing.assert_allclose(in_beta, root * i1(3 * root), rtol=ulps(16, 1.0))
+
+
+@pytest.mark.float64_only(reason="1e-12 before the edge is the edge in 32 bits")
+def test_a_bump_and_its_slopes_up_to_its_edge(precision):
+    """The value on both backends, and the curvature just inside of the edge.
+
+    Reference: differentiate sum(s**k / k!**2) / I0(12) twice in 72-digit arithmetic at
+    s = 36 * (1 - (a / 4)**2). 32 ulps are for the division. Fails if a weight beyond
+    the edge is not zero, or if a slope there is not finite.
+    """
+    u = np.array([-4.0, -3.99, -1.3, 0.0, 0.7, 4.0, 5.0], precision)
+    host = k.kaiser_bessel(u, 8, 12, xp=np)
+    np.testing.assert_allclose(k.kaiser_bessel(jnp.asarray(u), 8, 12), host, rtol=1e-5)
+    np.testing.assert_array_equal(host[[0, 5, 6]], 0)
+    np.testing.assert_allclose(host[3], 1, rtol=ulps(4, precision.type(1)))
+    offset = jnp.array([4 - 1e-12, 4.0, 4.5], precision)
+    bend = jax.vmap(jax.grad(jax.grad(k.kaiser_bessel)), (0, None, None))(offset, 8, 12)
+    due = precision.type(0.00831181700796027)
+    np.testing.assert_array_max_ulp(bend[0], due, maxulp=32)
+    np.testing.assert_array_equal(bend[1:], 0.0)
+
+
+@pytest.mark.float64_only(reason="finite differences at eps=1e-4")
+def test_a_bump_has_a_slope_in_its_shape():
+    """A smooth place inside, in the distance and in beta, twice."""
+    at = jnp.array(0.75), jnp.array(12.0)
+    bump = lambda u, beta: k.kaiser_bessel(u, 8, beta)  # noqa: E731
+    check_grads(bump, at, 2, modes=("rev",), eps=1e-4, rtol=1e-6, atol=1e-6)
