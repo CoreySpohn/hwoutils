@@ -84,6 +84,22 @@ def test_precision_pair_uses_a_scale_for_near_zeros():
             bound=bound,
         )
 
+    def faint(x):
+        return x * (1 + 1e-4 * (x.dtype == np.float32) * jnp.asarray([0, 1], x.dtype))
+
+    # A hundred-thousandth of the peak hides a fault of the faint value, a scale not.
+    values = (jnp.array([1.0, 1e-3]),)
+    precision_pair(faint, values, bound=1e-5)
+    with pytest.raises(AssertionError, match="relative"):
+        precision_pair(faint, values, bound=1e-5, scale=1e-4)
+    for broken in (np.float32, np.float64):
+        with pytest.raises(AssertionError, match="finite outputs"):
+            precision_pair(
+                lambda x: x / (x.dtype != broken),  # noqa: B023
+                values,
+                bound=1.0,
+            )
+
 
 @pytest.mark.float64_only(
     reason="Precision pair compares float64 and float32 in one process"
