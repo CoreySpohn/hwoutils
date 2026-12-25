@@ -293,13 +293,20 @@ def test_mixed_tree_and_explicit_canonical_round_trip(precision):
         np.testing.assert_array_equal(
             np.asarray(restored).view(np.uint64), values.view(np.uint64)
         )
+    # Between two of the smallest numbers the nearest one is taken, and the even one.
+    between = tiny * np.array([1.6, -2.5, 3.5])
+    np.testing.assert_array_equal(
+        np.asarray(canonical(jnp.asarray(between), precision="float32")) / tiny,
+        [2, -2, 4],
+    )
     assert jax.grad(lambda x: canonical(x, precision="float64"))(jnp.float32(0)) == 1
     mixed = (narrow[0], wide[1])
     for check in [precision_of, check_tree, require_tree]:
         with pytest.raises(PrecisionError, match=r"canonical\(tree, precision="):
             check(mixed)
-    require_tree(mixed, bulk=("[0]",))
-    assert check_tree(mixed, bulk=("[0]",)) == ()
+    for table in (narrow[0], (narrow[0], {"a": narrow[0]})):
+        require_tree((table, wide[1]), bulk=("[0]",))
+        assert check_tree((table, wide[1]), bulk=("[0]",)) == ()
 
 
 def test_range_refusal_checks_each_component(precision):
@@ -334,6 +341,8 @@ def test_foreign_modules_are_not_entered():
     assert is_foreign(inner)
     assert not is_foreign(eqx.Partial(print, 1.0))
     assert not is_foreign(jnp.asarray(1.0))
+    alike = type("Law", (UserModule,), {"__module__": "equinoxtools.law"})
+    assert not is_foreign(alike(np.ones(2)))
     custom = UserModule(np.ones(2))
     assert not is_foreign(custom)
     assert is_foreign(custom, [__name__])
@@ -440,8 +449,13 @@ def test_host_table_identity():
     assert isinstance(a[0], np.ndarray) and a.size == 4 and len(a) == 2
     with pytest.raises(ValueError, match="read-only"):
         a.values[0, 0] = 1.0
+    for change in (lambda: setattr(a, "_sha", b""), lambda: delattr(a, "_sha")):
+        with pytest.raises(AttributeError, match="immutable"):
+            change()
     with pytest.raises(TypeError, match="real"):
         HostTable([1j])
+    with pytest.raises(TypeError, match="only a 0-D"):
+        float(HostTable([2.5]))
 
 
 def test_host_table_compares_only_with_tables():
@@ -571,6 +585,15 @@ def test_mixed_fields():
 
 def test_clean():
     Raw(jnp.ones(2))
+
+
+@pytest.fixture
+def swallowed():
+    return library_call()
+
+
+def test_inside_a_fixture(swallowed):
+    pass
 """
 
 
@@ -578,9 +601,9 @@ def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch)
     """Exact count basis (test d).
 
     A raw NumPy field built inside ``pytest.raises(TypeError)`` and inside a
-    library ``try/except Exception``, and a mixed-precision Module, each fail
-    their test; a clean Module passes. Fails if the check does not raise, or if
-    a swallowed construction lets its test pass.
+    library ``try/except Exception``, also in a fixture, and a mixed-precision Module,
+    each fail their test; a clean Module passes. Fails if the check does not raise, or
+    if a swallowed construction lets its test pass.
     """
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     # Under xdist the worker name would suffix the report file the nested run writes.
@@ -595,7 +618,7 @@ def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch)
         "--precision=float64",
         f"--leaf-report={report}",
     )
-    result.assert_outcomes(passed=1, failed=3)
+    result.assert_outcomes(passed=1, failed=3, errors=1)
     data = json.loads(report.read_text())
     assert not data["errors"]
     mixed, numpy_leaf = data["violations"]
@@ -603,14 +626,15 @@ def test_plugin_refuses_and_fails_swallowed_constructions(pytester, monkeypatch)
     assert (numpy_leaf["path"], numpy_leaf["reason"], numpy_leaf["constructions"]) == (
         ".value",
         "NumPy leaf",
-        2,
+        3,
     )
     assert sorted(data["tests"]) == [
+        "test_plugin_cases.py::test_inside_a_fixture",
         "test_plugin_cases.py::test_inside_library_try",
         "test_plugin_cases.py::test_inside_raises",
         "test_plugin_cases.py::test_mixed_fields",
     ]
-    result.stdout.fnmatch_lines(["*test_plugin_cases.Raw.value: ndarray float64*x2"])
+    result.stdout.fnmatch_lines(["*test_plugin_cases.Raw.value: ndarray float64*x3"])
     result.stdout.fnmatch_lines(
         ["*leaf contract: a Module was built with a refused leaf*"]
     )
