@@ -51,11 +51,11 @@ def test_lane_accepts_a_name_or_a_dtype(store, precision):
 
 
 def test_integers_and_booleans_compare_exactly(store, precision):
-    """Fails if an integer or boolean leaf is allowed any difference."""
-    values = _values(precision, n=np.array([1, 2, 4]), flag=np.array([True, True]))
+    """Fails if an integer or boolean leaf is allowed any difference, or its order."""
+    values = _values(precision, n=np.array([1, 3, 2]), flag=np.array([True, True]))
     with pytest.raises(AssertionError) as error:
         stored_reference(store, precision, values, PeakUlps(10**6), ENV)
-    assert "n: 1 exact mismatches" in str(error.value)
+    assert "n: 2 exact mismatches" in str(error.value)
     assert "flag: 1 exact mismatches" in str(error.value)
 
 
