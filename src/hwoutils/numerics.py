@@ -275,7 +275,9 @@ def round_up(x, dtype=np.float32) -> np.ndarray:
     Returns:
         The smallest numbers of ``dtype`` at or above ``x``.
     """
-    near = np.asarray(x, dtype=dtype)
+    # A Python number would take the narrower dtype below, and equal its cast.
+    x = np.asarray(x, dtype=np.float64)
+    near = x.astype(dtype)
     return np.where(near < x, np.nextafter(near, near.dtype.type(np.inf)), near)
 
 

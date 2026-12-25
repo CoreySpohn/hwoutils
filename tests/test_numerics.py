@@ -143,3 +143,6 @@ def test_host_values_in_two_parts_and_rounded_up():
     down = -numerics.round_up(-dates)
     np.testing.assert_array_equal(up[:3] - down[:3], np.spacing(np.abs(down[:3])))
     assert np.all((down[:3] < dates[:3]) & (dates[:3] < up[:3]))
+    # A Python number has no dtype of its own, and is rounded as an array is.
+    assert float(numerics.round_up(0.7)) > 0.7
+    assert -float(numerics.round_up(-0.1)) < 0.1
