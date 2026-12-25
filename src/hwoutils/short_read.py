@@ -164,7 +164,7 @@ class FilteredKernel:
 
         A place between two samples is at ``x`` from -1 to 1. The weights at
         ``points / 2`` samples on each side, the lowest first, are the sum of
-        ``polynomials[n] * x**n``, to 1e-10 of the peak for 6 points and to 1e-13 for 8
+        ``polynomials[n] * x**n``, to 2e-9 of the peak for 6 points and to 4e-12 for 8
         and more. They cost a tenth of the time of the Bessel functions. ``points`` has
         to be even.
         """
