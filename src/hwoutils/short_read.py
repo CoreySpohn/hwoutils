@@ -240,11 +240,17 @@ class ShortRead(eqx.Module):
     reads of places further in. A place outside is read as zero, with a slope of zero,
     and so is one that is not finite. :meth:`holds` tells which.
 
+    **In 32 bits** the filter loses what cancels in it. At 0.375 cycles an image keeps
+    1e-5 of its peak, and light that :meth:`deposit` puts there from single places 2e-3,
+    or 2e-4 with 8 points. Filter in 64 bits and read in 32 where that is too much.
+
     **One value that is not finite** spoils the whole table: the filter carries it into
     every sample. Put a number there first.
 
-    A read costs ``points**2`` products, and the filter ``2 * count**3`` for each table.
-    For a few places in a table that is read once, :meth:`weights` costs less.
+    A read costs ``points**2`` products for each table, and holds that many numbers at a
+    time: read many places of many tables in parts. The filter costs ``2 * count**3``
+    for each table. For a few places in a table that is read once, :meth:`weights` costs
+    less.
 
     Attributes:
         cycles: Highest frequency of the samples along (y, x), in cycles per sample,
