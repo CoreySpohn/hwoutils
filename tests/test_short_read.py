@@ -76,15 +76,17 @@ def test_the_worst_wave_is_read_as_well_as_stated(read, most):
 
 
 @pytest.mark.float64_only(reason="the error is below the rounding of 32 bits")
-def test_a_table_over_a_disk_needs_no_corners():
+def test_a_table_over_a_disk_needs_no_corners(monkeypatch):
     """Waves on a disk of points alone, read up to the margin before its edge.
 
     A corner of the points of a read may come closer to the edge than to a straight end,
     which costs up to twice the error (spike: 1.4 times).
 
-    Fails if a sample that is not known counts, or if the filters end at the end of the
-    table and not at the edge of the disk (0.3).
+    Fails if a sample that is not known counts, if the filters end at the end of the
+    table and not at the edge of the disk (0.3), or if lines that are filtered in parts
+    get the filters of others.
     """
+    monkeypatch.setattr("hwoutils.short_read._AT_ONCE", 50_000)  # 11 lines at once
     read = ShortRead(0.3, (61, 65))
     y, x = np.indices(read.count)
     away = np.hypot(x - 32, y - 30)
