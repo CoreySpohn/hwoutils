@@ -130,7 +130,8 @@ def test_a_windowed_sinc_reads_waves_to_its_promise(half, cycles):
 def test_a_kaiser_window_does_not_overflow(precision):
     """A window of shape 1000 is exp(1000 (r - 1)) / sqrt(r) to 1/8000 at root r.
 
-    Fails if the window is a ratio of two Bessel functions that overflow.
+    Fails if the window is a ratio of two Bessel functions that overflow, or if the sign
+    of the shape, of which it is an even function, turns it over.
     """
     u = np.array([0.0, 0.5, 2.5], precision)
     root = np.sqrt(1 - (u.astype(float) / 320) ** 2)
@@ -138,6 +139,8 @@ def test_a_kaiser_window_does_not_overflow(precision):
     for xp in (np, jnp):
         weights = k.kaiser_sinc(xp.asarray(u), 320, 1000.0, xp=xp)
         np.testing.assert_allclose(weights, expected, rtol=2e-4)
+        other = k.kaiser_sinc(xp.asarray(u), 320, -1000.0, xp=xp)
+        np.testing.assert_array_equal(other, weights)
 
 
 def test_the_kaiser_numerator_keeps_its_slopes_at_the_edge():
@@ -153,6 +156,9 @@ def test_the_kaiser_numerator_keeps_its_slopes_at_the_edge():
     in_beta = jax.grad(k.i0_sqrt, 1)(jnp.array(0.7), jnp.array(3.0))
     root = np.sqrt(0.7)
     np.testing.assert_allclose(in_beta, root * i1(3 * root), rtol=ulps(16, 1.0))
+    # Just before the series ends and the Bessel function begins, at s = 1/4.
+    beside, root = jax.grad(k.i0_sqrt)(jnp.array(0.11), jnp.array(3.0)), np.sqrt(0.11)
+    np.testing.assert_allclose(beside, 1.5 * i1(3 * root) / root, rtol=ulps(16, 1.0))
 
 
 @pytest.mark.float64_only(reason="1e-12 before the edge is the edge in 32 bits")
