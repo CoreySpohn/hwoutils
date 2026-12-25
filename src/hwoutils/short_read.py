@@ -369,7 +369,7 @@ class ShortRead(eqx.Module):
             y: The same along the axis before it. It broadcasts with ``x``.
 
         Returns:
-            Values, shape (..., *places). Zero outside the room.
+            Values, shape ``(..., *places)``. Zero outside the room.
         """
         table = _ending_in(self.count, "table", table)
         x, y = jnp.broadcast_arrays(1.0 * jnp.asarray(x), 1.0 * jnp.asarray(y))
@@ -393,7 +393,7 @@ class ShortRead(eqx.Module):
         place outside the room is left out.
 
         Args:
-            light: Real or complex light, shape (..., *places).
+            light: Real or complex light, shape ``(..., *places)``.
             x: Places as for :meth:`at`.
             y: Places as for :meth:`at`.
 
@@ -420,8 +420,8 @@ class ShortRead(eqx.Module):
             axis: 0 along y, 1 along x.
 
         Returns:
-            Weights of the samples before the filter, shape (*places, count). Those of a
-            place outside the room are zero.
+            Weights of the samples before the filter, shape ``(*places, count)``. Those
+            of a place outside the room are zero.
         """
         first, weights = self.near(at, axis)
         rows = like(self._filter(axis), weights)[
