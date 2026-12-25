@@ -17,6 +17,8 @@ def test_blocks_combine_into_one_model():
     rng = np.random.default_rng(42)
     a, y, g = rng.normal(size=(12, 3)), rng.normal(size=12), rng.normal(size=3)
     layout = Layout(("x", "y", "z"))
+    with pytest.raises(ValueError, match="unique"):
+        Layout(("x", "y", "x"))
     data = Quadratic.from_whitened(a, y, layout=layout, g=g)
     model = data.add(Quadratic.from_whitened(np.eye(3), layout=layout))
     h = a.T @ a + np.eye(3)
@@ -33,6 +35,24 @@ def test_blocks_combine_into_one_model():
             np.testing.assert_allclose(
                 result, expected, rtol=0, atol=float(ulps(128, 10.0))
             )
+    # Prior rows are rows like any other.
+    known = Quadratic.from_whitened(a, y, prior_root=h, prior_rhs=g)
+    stacked = Quadratic.from_whitened(np.vstack((a, h)), np.concatenate((y, g)))
+    pairs = zip(jax.tree.leaves(known), jax.tree.leaves(stacked), strict=True)
+    for one, other in pairs:
+        np.testing.assert_array_equal(one, other)
+    for wrong, message in (
+        (dict(residual=y[:1]), "one residual per row"),
+        (dict(prior_root=h, prior_rhs=g[:1]), "one prior target per prior row"),
+        (dict(prior_rhs=g), "needs prior_root"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            Quadratic.from_whitened(a, **wrong)
+    with pytest.raises(ValueError, match="Inconsistent square-root"):
+        Quadratic(layout, data.R, data.z, data.g, info.H, data.c0)
+    turned = Quadratic.from_whitened(np.eye(3), layout=Layout(("y", "x", "z")))
+    with pytest.raises(ValueError, match="layouts differ"):
+        data.add(turned)
 
 
 def test_one_cutoff_drops_the_same_directions_in_both_forms():
