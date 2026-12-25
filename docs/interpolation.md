@@ -5,12 +5,37 @@ Choose the operation according to what the samples mean:
 | Operation | Input model | Flux behavior |
 | --- | --- | --- |
 | `map_coordinates` | Point samples reconstructed with nearest, linear, or Keys cubic interpolation | No pixel integration |
+| `ShortRead` | Band-limited samples, filtered once and then read anywhere with a few of them. It states its error | The transpose, `deposit`, keeps the sum of the light to that error |
 | `kernels.kaiser_sinc` | Weights of band-limited samples for a read between them: a sinc under a Kaiser window | The weights of one read add to 1 only to the error of the kernel. Divide by their sum for an exact total |
 | `correlate_separable` | Image samples weighted by centered row and column kernels | Unit-sum kernels preserve total flux with periodic padding, or with zero padding when the filtered support fits inside the frame |
 | `optixstuff.grids.resample` | An optixstuff `Image` read on another `PixelGrid`, also a turned one | Smooth where pixels get smaller. Keeps the sum where they get larger or are turned |
 | `resample_flux` | Surface brightness sampled at target pixel centers, then scaled by target area | For smaller pixels only. It loses light where they get larger or are turned |
 | `optixstuff.grids.integrate_footprints` | Piecewise-constant density on an optixstuff `PixelGrid`; it lives in optixstuff | Sums covered source flux within each target cell |
 | `rotate_image` | Periodic Fourier interpolation on a zero-padded grid | Finite-grid, Nyquist, and cropping errors require convergence checks |
+
+## Reads between band-limited samples
+
+An image behind a pupil has no detail finer than a wavelength over the diameter. Samples
+closer than half of that hold everything, and `ShortRead` gives the value at any place
+between them:
+
+```python
+from hwoutils import ShortRead
+
+read = ShortRead(cycles=0.375, count=69)  # samples 0.375 of the finest wave apart
+table = read.filtered(samples)  # (..., y, x), once
+values = read.at(table, x, y)  # places in samples from the first one
+read.error  # 4e-5: the worst wave, anywhere in the room
+```
+
+A read weighs 10 by 10 samples and is right to `read.error`. A sinc under a window needs
+32 by 32 for that. `read.deposit(light, x, y)` puts light at any places onto the samples:
+it is the exact transpose, so an optic that knows the images of the samples gives the
+image of that light.
+
+The first and last 7 samples of each axis only serve the reads further in. A place
+outside of this room is read as zero, and `read.holds(x, y)` tells it from a dark one.
+Finer detail than `cycles` is read wrongly without a sign.
 
 ## Keys cubic interpolation
 
