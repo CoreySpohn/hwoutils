@@ -56,9 +56,17 @@ def table(read, seed=2, lead=()):
         (ShortRead(0.25, 33), 5e-8),
         (ShortRead(0.375, 60, points=8), 3e-5),
         (ShortRead(0.1, 15, points=4), 2.5e-4),
+        (ShortRead(0.3, 15), 4e-8),
         (ShortRead(0.25, 40, points=6, reach=6), 1e-4),
     ],
-    ids=["two axes", "10 points", "8 points", "one place", "short filter"],
+    ids=[
+        "two axes",
+        "10 points",
+        "8 points",
+        "one place",
+        "one place at cutoff",
+        "short filter",
+    ],
 )
 def test_the_worst_wave_is_read_as_well_as_stated(read, most):
     """Waves in closed form, everywhere in the room, against the error it states.

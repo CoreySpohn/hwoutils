@@ -493,8 +493,15 @@ def _figures(kernel, count, points, margin) -> tuple[float, float]:
     part = (1 - np.cos(np.pi * np.arange(17) / 16)) / 2
     at = (margin + np.arange(steps)[:, None] + part * (1 - 2e-9) + 1e-9).ravel()
     at = np.minimum(at, count - 1 - margin)
-    away = at[:, None] - np.arange(count)
-    weights = kaiser_bessel(away, points, kernel.beta, xp=np) / kernel.scale
+    # At an integer the read takes one endpoint of the bump. The
+    # strict support test on the analytic bump would omit both.
+    low = np.floor(at).astype(int)
+    columns = low[:, None] + np.arange(points) - (points // 2 - 1)
+    x = 2 * (at - low) - 1
+    weights = np.zeros((len(at), count))
+    weights[np.arange(len(at))[:, None], columns] = np.polynomial.polynomial.polyval(
+        x, kernel.polynomials
+    ).T
     weights = weights @ _matrix(kernel, count)
     turn = 2j * np.pi * np.linspace(0, kernel.cycles, _CHECK_FREQUENCIES)[:, None]
     missed = np.exp(turn * np.arange(count)) @ weights.T - np.exp(turn * at)
