@@ -22,6 +22,7 @@ def test_roundoff_depth_and_spacing(precision):
     np.testing.assert_array_equal(jax.jit(numerics.ulp)(tiny), np.spacing(tiny))
     assert numerics.ulp(-scale) == unit
     assert numerics.ulp(-scale, np.float32) == np.spacing(np.float32(8))
+    assert numerics.ulp(jnp.asarray(scale) * 1j) == unit
     assert numerics.roundoff(scale, n_ops=3) == 3 * unit
     assert numerics.sum_roundoff(scale, 5) == 3 * unit
     assert numerics.sum_roundoff(scale, 8) == 3 * unit
