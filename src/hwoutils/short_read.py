@@ -309,8 +309,9 @@ class ShortRead(eqx.Module):
                 A table over a disk needs no corners. The samples of each row and of
                 each column have to lie side by side. The others are not used, and the
                 room ends as far before them as before the end of a table. Lay a disk
-                ``sqrt(2) * margin`` samples larger than the places: they are then read
-                to twice :attr:`error`.
+                ``sqrt(2) * margin`` samples larger than the places. The waves of an
+                image, up to the cutoff in any direction, are then read to twice
+                :attr:`error`, and those at the cutoff along both axes to five times it.
         """
         samples = _ending_in(self.count, "samples", samples)
         if known is None:
