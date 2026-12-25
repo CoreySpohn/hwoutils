@@ -83,7 +83,7 @@ for flag in (True, False):
 os.environ["JAX_ENABLE_X64"] = "1"
 jax_config.enable_x64(False)
 assert precision.float_dtype().itemsize == 8
-for word in ("0", "False"):
+for word in ("0", "False", "off", "n", "NO"):
     os.environ["JAX_ENABLE_X64"] = word
     jax_config.enable_x64(False)
     assert precision.float_dtype().itemsize == 4
