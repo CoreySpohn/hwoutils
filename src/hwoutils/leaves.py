@@ -76,6 +76,7 @@ __all__ = [
     "optional",
     "refuse_if",
     "require_increasing",
+    "require_index",
     "require_range",
     "require_tree",
 ]
@@ -832,6 +833,26 @@ def require_increasing(name: str, value: Any) -> Any:
     if not (np.all(np.isfinite(array)) and np.all(np.diff(array) > 0)):
         raise ValueError(f"{name} must be finite and strictly increasing")
     return array
+
+
+def require_index(name: str, index: Any, count: int) -> None:
+    """Refuse a concrete index that is no place on an axis.
+
+    JAX does not: beyond the end it reads the last entry or NaN, and drops what is
+    written there. A traced index is not checked, as by :func:`require_range`.
+
+    Args:
+        name: The parameter name used in the message.
+        index: An integer or an array of them, from the end where negative.
+        count: Length of the axis.
+
+    Raises:
+        IndexError: If an index is ``count`` or more, or below ``-count``.
+    """
+    if is_concrete(index):
+        places = np.asarray(index)
+        if np.any((places >= count) | (places < -count)):
+            raise IndexError(f"{name} must be below {count}, got {index}")
 
 
 def refuse_if(fault: Any, value: Any, why: str) -> Any:

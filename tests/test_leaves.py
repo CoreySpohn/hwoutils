@@ -37,6 +37,7 @@ from hwoutils.leaves import (
     optional,
     refuse_if,
     require_increasing,
+    require_index,
     require_range,
     require_tree,
 )
@@ -955,6 +956,16 @@ def test_require_increasing():
         2,
         2,
     ]
+
+
+def test_require_index():
+    """Fails if a place beyond an axis passes, or a traced one is looked at."""
+    for good in (0, 2, -3, [0, 1], np.arange(3)):
+        require_index("planet", good, 3)
+    for bad in (3, -4, [0, 3], jnp.array(5)):
+        with pytest.raises(IndexError, match="planet must be below 3"):
+            require_index("planet", bad, 3)
+    jax.jit(lambda i: require_index("planet", i, 3))(7)
 
 
 def test_refuse_if():
