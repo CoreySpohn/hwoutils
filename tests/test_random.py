@@ -57,3 +57,11 @@ def test_a_mean_in_single_precision_stays_so(monkeypatch):
     """
     monkeypatch.setattr(jax.random, "poisson", lambda key, mean, **_: mean)
     assert_precision_closed(poisson, jax.random.key(0), jnp.ones(3, dtype=jnp.float32))
+
+
+@pytest.mark.float32_only(reason="counts are integers of 64 bits otherwise")
+def test_more_counts_than_an_integer_holds_are_refused():
+    """Fails if a mean of 1e10 gives 2147483647 in every pixel, without a word."""
+    assert poisson(jax.random.key(0), 2.146e9) < 2**31 - 1
+    with pytest.raises(ValueError, match="64 bits"):
+        poisson(jax.random.key(0), 1e10)

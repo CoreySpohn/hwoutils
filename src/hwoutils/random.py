@@ -7,8 +7,12 @@ import jax.numpy as jnp
 from jax import Array
 from jax.typing import ArrayLike
 
+from hwoutils.leaves import refuse_if
+from hwoutils.precision import float_dtype
+
 __all__ = ["poisson"]
 
+_MOST_32 = 2.147e9  # ten times its scatter below the last integer of 32 bits
 _FEW = 7.0  # tol: algorithm, mean below which JAX's approximate draw ends at 19 counts
 
 
@@ -29,6 +33,9 @@ def poisson(key: Array, mean: ArrayLike, shape: tuple[int, ...] | None = None) -
     A mean below zero counts as zero. An image from a Fourier transform has pixels at
     minus the rounding error, and for them JAX returns -1, its code for a refused mean.
 
+    Without 64 bits a count is an integer of 32, which ends at 2.1e9. JAX returns this
+    last number for every larger one, so such a mean is refused.
+
     Args:
         key: PRNG key.
         mean: Expected counts.
@@ -38,6 +45,9 @@ def poisson(key: Array, mean: ArrayLike, shape: tuple[int, ...] | None = None) -
         The counts, as integers.
     """
     mean = jnp.maximum(jnp.asarray(mean), 0)
+    if float_dtype() == jnp.float32:
+        why = "counts above 2.1e9 need 64 bits: call hwoutils.enable_x64() first"
+        mean = refuse_if(mean > _MOST_32, mean, why)
     half = jnp.where(mean < _FEW, mean / 2, jnp.zeros_like(mean))
     first, second = jax.random.split(key)
     draw = partial(jax.random.poisson, shape=shape, method="approximate")
