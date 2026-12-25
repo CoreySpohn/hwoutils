@@ -9,7 +9,8 @@ import pytest
 from hwoutils.precision import float_dtype
 from hwoutils.testbudget import trend
 from hwoutils.testbudget.cli import main as cli_main
-from hwoutils.testbudget.config import load_config
+from hwoutils.testbudget.config import BudgetConfig, load_config
+from hwoutils.testbudget.plugin import module_budget_violations
 
 pytest_plugins = ["pytester"]
 
@@ -413,6 +414,11 @@ def test_by_file_relative_path_wins_over_basename(pytester, tmp_path):
     tight = 'module_compile_seconds_by_file = {"sub/test_m.py" = 1, "test_m.py" = 10}'
     result = _two_modules(pytester, tmp_path, 'mode = "enforce"\n' + tight)
     result.assert_outcomes(passed=2, errors=1)
+    for budget, over in ((1, 1), (9, 0)):  # the same for programs, without a session
+        programs = {"sub/test_m.py": budget, "test_m.py": 10 - budget}
+        config = BudgetConfig(module_compile_budget_by_file=programs)
+        counts, _ = module_budget_violations(config, "sub/test_m.py", 5, 0.0)
+        assert len(counts) == over
 
 
 def test_revisit_violation_is_listed_once(pytester, tmp_path):
