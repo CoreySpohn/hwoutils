@@ -11,10 +11,10 @@ from hwoutils import enable_x64, set_platform
 
 ## The Golden Rule: Configure Before Computing
 
-JAX initializes its backends on the **first JAX operation**, which can
-happen as early as the first `import` that triggers array creation.
-Configuration set after initialization is either silently ignored or
-raises a `RuntimeError`.
+JAX starts its platforms on the **first JAX operation**, which can
+happen as early as the first `import` that makes an array. A platform that is
+named later is ignored without a word, the number of CPU devices raises a
+`RuntimeError`, and `enable_x64()` holds only for arrays made after it.
 
 Run this startup preamble in a fresh Python process before any JAX computation.
 
@@ -34,20 +34,18 @@ x = jnp.ones(10)  # uses float64 on CPU
 This deliberately incorrect startup order is shown for comparison only.
 
 ```python notest
-# WRONG -- too late, JAX already initialized
+# WRONG -- an array is made before the switch
 import jax.numpy as jnp
 
-x = jnp.ones(10)  # triggers backend init with float32
+x = jnp.ones(10)
 
 from hwoutils import enable_x64
 
-enable_x64()  # may be silently ignored!
+enable_x64()  # x stays float32, new arrays are float64
 ```
 
 > [!CAUTION]
-> Library imports can trigger JAX initialization. If your project imports
-> a JAX-based library (orbix, coronagraphoto, etc.) before calling
-> `enable_x64()`, the flag may not take effect. Always configure JAX
+> The import of a library can make arrays too. Always configure JAX
 > at the very top of your entry point.
 
 ### Environment variables (safest approach)
@@ -108,7 +106,7 @@ Switches JAX from 32-bit (default) to 64-bit floating-point precision.
 from hwoutils import enable_x64
 
 enable_x64()  # enable float64
-enable_x64(False)  # revert to float32 (or read JAX_ENABLE_X64 env var)
+enable_x64(False)  # float32, unless JAX_ENABLE_X64 is set to true
 ```
 
 ### The `jax.enable_x64()` context manager (JAX >= 0.8.0)
@@ -133,9 +131,8 @@ This is useful for tests or isolated calculations that need double
 precision without affecting the rest of the program.
 
 > [!NOTE]
-> The context manager replaces the deprecated
-> `jax.experimental.enable_x64()`. If you see the experimental
-> version in old code, update it to `jax.enable_x64()`.
+> Old code may use `jax.experimental.enable_x64()`, which JAX no longer
+> has. Update it to `jax.enable_x64()`.
 
 ### When to use which
 
@@ -157,33 +154,25 @@ This example requires a GPU and a fresh Python process.
 from hwoutils import set_platform
 
 set_platform("cpu")  # force CPU even if GPU is available
-set_platform("gpu")  # use GPU
+set_platform("cuda")  # use an NVIDIA GPU
 set_platform()  # read JAX_PLATFORMS env var, default "cpu"
 ```
 
-> [!IMPORTANT]
-> This uses the modern `jax_platforms` config key. Older code using
-> `jax_platform_name` (singular) will trigger a deprecation warning
-> in recent JAX versions.
+### Common gotcha: `gpu` is not one platform
 
-### Common gotcha: "No GPU/TPU found"
+JAX starts every platform that is named, and raises an error at the first
+computation if one is missing. The name `gpu` stands for `cuda`, `rocm`, and `oneapi`
+together, so it fails also on a machine with one of them. Name the one you have.
 
-If you call `set_platform("gpu")` but no GPU is available, JAX will
-raise an error at the first computation rather than falling back to
-CPU. To allow fallback:
-
-```bash
-# Allow GPU with CPU fallback
-export JAX_PLATFORMS=gpu,cpu
-```
-
-Or in code:
-
-This fallback configuration requires a fresh Python process.
+`cuda,cpu` takes an NVIDIA GPU if there is one and the CPU otherwise. It needs a fresh
+Python process:
 
 ```python notest
-set_platform("gpu,cpu")
+set_platform("cuda,cpu")
 ```
+
+Without any of this, neither `set_platform` nor `JAX_PLATFORMS`, JAX takes a GPU that it
+can use and the CPU otherwise.
 
 ---
 
@@ -222,8 +211,7 @@ from orbix import ...
 
 | Symptom | Likely cause |
 |---|---|
-| Arrays are float32 despite `enable_x64()` | Called too late (after first JAX op) |
-| `RuntimeError: Couldn't initialize backend` | `set_platform("gpu")` with no GPU, use `"gpu,cpu"` |
-| Only one CPU device | `jax_num_cpu_devices` set after JAX init |
-| `DeprecationWarning: jax_platform_name` | Old code using deprecated key, switch to `hwoutils.set_platform` |
-| `DeprecationWarning: jax.experimental.enable_x64` | Replace with `jax.enable_x64()` context manager |
+| Arrays are float32 despite `enable_x64()` | They were made before the call |
+| `RuntimeError: Unable to initialize backend` | A named platform is missing: name `"cuda,cpu"`, not `"gpu"` |
+| `RuntimeError` for `jax_num_cpu_devices` | Set after the first JAX operation |
+| `ImportError: enable_x64` | `jax.experimental.enable_x64` is gone, use `jax.enable_x64()` |

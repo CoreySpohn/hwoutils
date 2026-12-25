@@ -2,9 +2,9 @@
 
 Traced code carries times as plain arrays of days from an epoch (``time_d``).
 The epoch itself is host-side metadata. Subtracting it from a Julian date
-happens once, in NumPy float64, before any array reaches a device, so that
-float32 code keeps sub-second resolution over decades instead of the quarter
-day that an absolute Julian date resolves in float32.
+happens once, in NumPy float64, before any array reaches a device. In float32 an
+offset steps by less than a second for the first 128 days and by 42 seconds after 20
+years, and an absolute Julian date by a quarter of a day.
 
 The epoch is a two-part Julian date (``jd1 + jd2``), the convention of the
 SOFA/ERFA libraries, which keeps the subtraction exact well below a
