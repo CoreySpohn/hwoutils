@@ -259,12 +259,16 @@ class ShortRead(eqx.Module):
         points: Filtered samples along each axis that a read weighs, an even number.
         margin: Samples at each end that no place lies between. At least half of
             ``points``. More of them make the error smaller.
+        reach: Samples on each side that the filter takes, or None for the length that
+            the cutoff asks for. A shorter one keeps to itself what a wrong sample does,
+            and reads worse.
     """
 
     cycles: tuple[float, float] = eqx.field(static=True, converter=_pair(float))
     count: tuple[int, int] = eqx.field(static=True, converter=_pair(int))
     points: int = eqx.field(static=True, default=10)
     margin: int = eqx.field(static=True, default=7)
+    reach: int | None = eqx.field(static=True, default=None)
 
     def __check_init__(self):
         """Refuse waves that the samples do not hold, and a table without a room."""
@@ -278,6 +282,8 @@ class ShortRead(eqx.Module):
             raise ValueError("points must be even and at least 2")
         if self.margin < self.points // 2:
             raise ValueError("the margin must be at least half of points")
+        if self.reach is not None and self.reach < 1:
+            raise ValueError("the filter must reach at least 1 sample")
         if min(self.count) <= 2 * self.margin:
             raise ValueError(
                 f"{self.count} samples leave no room for a place with {self.margin} at "
@@ -287,9 +293,8 @@ class ShortRead(eqx.Module):
     def _kernel(self, axis) -> FilteredKernel:
         # Rounded, so that 0.3 and 3 * 0.1 have one design.
         cycles = round(self.cycles[axis], 12)
-        return filtered_kernel(
-            self.points, math.ceil(_REACH / (1 - 2 * cycles)), cycles
-        )
+        reach = self.reach or math.ceil(_REACH / (1 - 2 * cycles))
+        return filtered_kernel(self.points, reach, cycles)
 
     def _filter(self, axis) -> np.ndarray:
         return _matrix(self._kernel(axis), self.count[axis])
@@ -302,15 +307,16 @@ class ShortRead(eqx.Module):
 
     def holds(self, x: ArrayLike, y: ArrayLike) -> Array:
         """Return whether places lie in the room, those on its rim included."""
+        return self._held(jnp.asarray(x), 1) & self._held(jnp.asarray(y), 0)
+
+    def _held(self, at, axis) -> Array:
         rim = self.margin - _REGISTERED
-        (ny, nx), x, y = self.count, jnp.asarray(x), jnp.asarray(y)
-        along_x = (x >= rim) & (x <= nx - 1 - rim)
-        return along_x & (y >= rim) & (y <= ny - 1 - rim)
+        return (at >= rim) & (at <= self.count[axis] - 1 - rim)
 
     def near(self, at: ArrayLike, axis: int = 0) -> tuple[Array, Array]:
         """Return the filtered samples that a read weighs along one axis.
 
-        For a table that is kept in a way of its own. The places have to be in the room.
+        For a table that is kept in a way of its own.
 
         Args:
             at: Places along the axis, of any shape.
@@ -318,15 +324,19 @@ class ShortRead(eqx.Module):
 
         Returns:
             The first sample of each read, and the weights of ``points`` of them from
-            there on, with these as the last axis.
+            there on, with these as the last axis. All zero outside the room.
         """
         at = 1.0 * jnp.asarray(at)
+        held = self._held(at, axis)
+        # A place that cannot be read must not reach the weights: it may be infinite.
+        at = jnp.where(held, at, jnp.full_like(at, self.margin))
         low = jnp.floor(at)
         x = (2 * (at - low) - 1)[..., None]
         *rest, weights = self._kernel(axis).polynomials.astype(at.dtype)
         for row in reversed(rest):
             weights = weights * x + row
-        return low.astype(jnp.int32) - (self.points // 2 - 1), weights
+        first = low.astype(jnp.int32) - (self.points // 2 - 1)
+        return first, jnp.where(held[..., None], weights, jnp.zeros_like(weights))
 
     def at(self, table: ArrayLike, x: ArrayLike, y: ArrayLike) -> Array:
         """Read a filtered table.
@@ -341,21 +351,16 @@ class ShortRead(eqx.Module):
         """
         table = _ending_in(self.count, "table", table)
         x, y = jnp.broadcast_arrays(1.0 * jnp.asarray(x), 1.0 * jnp.asarray(y))
-        held = self.holds(x, y)
 
-        def one(held, x, y):
+        def one(x, y):
             (row, up), (column, across) = self.near(y, 0), self.near(x, 1)
             start = *(jnp.int32(0),) * (table.ndim - 2), row, column
             block = (*table.shape[:-2], self.points, self.points)
             part = jax.lax.dynamic_slice(table, start, block)
             # One axis at a time: a product of all three at once was wrong on some CPUs.
-            value = (part @ across) @ up
-            return jnp.where(held, value, jnp.zeros_like(value))
+            return (part @ across) @ up
 
-        # A place that cannot be read must not reach the weights: it may be infinite.
-        inside = jnp.full_like(x, self.margin)
-        places = [jnp.ravel(jnp.where(held, at, inside)) for at in (x, y)]
-        values = jax.vmap(one, out_axes=-1)(jnp.ravel(held), *places)
+        values = jax.vmap(one, out_axes=-1)(jnp.ravel(x), jnp.ravel(y))
         return values.reshape(*table.shape[:-2], *x.shape)
 
     def deposit(self, light: ArrayLike, x: ArrayLike, y: ArrayLike) -> Array:
@@ -389,11 +394,12 @@ class ShortRead(eqx.Module):
         ``read.weights(y, 0) @ samples @ read.weights(x, 1).T``.
 
         Args:
-            at: Places along the axis, in the room, of any shape.
+            at: Places along the axis, of any shape.
             axis: 0 along y, 1 along x.
 
         Returns:
-            Weights of the samples before the filter, shape (*places, count).
+            Weights of the samples before the filter, shape (*places, count). Those of a
+            place outside the room are zero.
         """
         first, weights = self.near(at, axis)
         rows = like(self._filter(axis), weights)[

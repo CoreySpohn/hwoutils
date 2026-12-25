@@ -56,8 +56,9 @@ def table(read, seed=2, lead=()):
         (ShortRead(0.25, 33), 5e-8),
         (ShortRead(0.375, 60, points=8), 3e-5),
         (ShortRead(0.1, 15, points=4), 2.5e-4),
+        (ShortRead(0.25, 40, points=6, reach=6), 1e-4),
     ],
-    ids=["two axes", "10 points", "8 points", "one place"],
+    ids=["two axes", "10 points", "8 points", "one place", "short filter"],
 )
 def test_the_worst_wave_is_read_as_well_as_stated(read, most):
     """Waves in closed form, everywhere in the room, against the error it states.
@@ -200,6 +201,17 @@ def test_the_transform_and_the_polynomials_of_the_kernel(points):
     )
 
 
+def test_a_short_filter_keeps_a_wrong_sample_to_itself():
+    """A sample counts up to ``reach + points / 2`` from it, and not beyond.
+
+    Fails if ``reach`` is not that of the filter.
+    """
+    read = ShortRead(0.25, 41, points=6, reach=6)
+    table = read.filtered(jnp.zeros((41, 41)).at[20, 20].set(1.0))
+    away = jnp.array([10.9, 11.1, 28.9, 29.1])
+    np.testing.assert_array_equal(read.at(table, away, 20.3) != 0, [0, 1, 1, 0])
+
+
 def test_a_read_that_cannot_hold_its_waves_is_refused():
     """Fails if a table is read that lacks samples, or whose shape is another one."""
     for wrong, message in (
@@ -208,6 +220,7 @@ def test_a_read_that_cannot_hold_its_waves_is_refused():
         (dict(cycles=(0.3, 0.0)), "less than 0.5 cycles"),
         (dict(points=7), "even"),
         (dict(margin=4), "at least half"),
+        (dict(reach=0), "at least 1"),
         (dict(count=(40, 14)), "no room"),
     ):
         with pytest.raises(ValueError, match=message):
