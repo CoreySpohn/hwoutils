@@ -79,8 +79,9 @@ assert abs(mag - 22.0) < 1e-12
 
 ## An epoch is where time offsets start
 
-Traced code carries times as plain arrays of days from a day zero, so a float32
-program keeps sub-second resolution over decades. The day zero is an
+Traced code carries times as plain arrays of days from a day zero. In float32 such a
+time steps by less than a second for the first 128 days and by 42 seconds after 20
+years, where an absolute Julian date steps by a quarter of a day. The day zero is an
 `hwoutils.epoch.Epoch`, a two-part Julian date on one time scale, and it turns
 Julian dates into offsets once, on the host in float64.
 

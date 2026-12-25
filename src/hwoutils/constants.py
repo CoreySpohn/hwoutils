@@ -1,8 +1,7 @@
 """Physical constants and unit conversion factors.
 
-Single source of truth for all constants used across the HWO simulation suite
-(yippy, orbix, coronagraphoto, photomancy, hwosim). All values are plain floats
--- no array-library or astropy.units dependency.
+Single source of truth for all constants used across the HWO simulation suite.
+All values are plain floats, with no array-library or astropy.units dependency.
 """
 
 import math
