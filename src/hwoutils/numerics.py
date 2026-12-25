@@ -1,6 +1,7 @@
 """Floating-point error bounds and host comparisons for structural decisions."""
 
 import math
+from functools import partial
 from typing import overload
 
 import jax
@@ -190,6 +191,7 @@ def same(a, b, *, ulps=4, floor=0.0):
     return bool(result) if result.ndim == 0 else result
 
 
+@partial(jax.jit, inline=jax.Inline.JAX_EARLY)
 def safe_sqrt(x) -> jax.Array:
     """Return the square root, with a derivative of zero where the argument is zero.
 
@@ -204,6 +206,7 @@ def safe_sqrt(x) -> jax.Array:
     return jnp.where(zero, 0, jnp.sqrt(jnp.where(zero, 1, x)))
 
 
+@partial(jax.jit, inline=jax.Inline.JAX_EARLY)
 def safe_hypot(x, y) -> jax.Array:
     """Return ``hypot(x, y)``, with a derivative of zero where both are zero.
 
@@ -218,6 +221,7 @@ def safe_hypot(x, y) -> jax.Array:
     return jnp.where(zero, 0, jnp.hypot(jnp.where(zero, 1, x), y))
 
 
+@partial(jax.jit, static_argnames="axis", inline=jax.Inline.JAX_EARLY)
 def safe_norm(x, axis: int | tuple[int, ...] | None = -1) -> jax.Array:
     """Return the length of vectors, with a derivative of zero at the zero vector.
 
