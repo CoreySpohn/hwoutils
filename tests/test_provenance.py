@@ -672,6 +672,8 @@ def test_identity_coverage():
     full = prov.stamp_tree
     assert full(base) == prov.stamp_tree(base, coverage="full")
     assert len({full(x) for x in ([], (), {}, None, {"a": None}, {"a": []})}) == 6
+    kinds = np.dtype("f4"), np.dtype("f8"), np.float32, np.float64
+    assert len(set(map(full, kinds))) == 4
     assert full({1: "a", "1": "b"}) == full({"1": "b", 1: "a"})
     assert full({1: "a"}) != full({"1": "a"})
     assert full(("a,b", "c")) != full(("a", "b,c"))
