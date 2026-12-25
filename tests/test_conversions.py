@@ -244,6 +244,13 @@ def test_surface_brightness_definitions(xp):
     ``spectral_density``). AB magnitude zero per arcsec^2 is the AB zero point
     per arcsec^2. A photon of 500 nm carries h c / 500 nm.
     """
+    # The photon rate at fixed power is linear in wavelength. Its derivative
+    # must stay finite in the infrared even at single precision.
+    if xp is jnp:
+        derivative = jax.grad(conv.w_per_nm_per_m2_to_photons_per_nm_per_m2, 1)
+        slope = derivative(jnp.float32(1), jnp.float32(10000))
+        expected = np.float32(const.nm2m / (const.h * const.c))
+        np.testing.assert_array_max_ulp(np.asarray(slope), expected, 4)
     wave = xp.asarray(1250.0)
     radiance = xp.asarray(1e-3)
     mjy = conv.w_per_nm_per_m2_per_sr_to_mjy_per_sr(radiance, wave)

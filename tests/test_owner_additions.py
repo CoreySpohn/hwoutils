@@ -119,6 +119,19 @@ def test_planck_inverse_and_energy_wavenumber_units():
     in cgs primitives, at 3e-14 floating-point tolerance. Inverse finite
     differences allow 3e-5.
     """
+    # At 500 nm one inverse centimeter spans 0.025 nm. The energy density
+    # gains a factor of 1000 in cgs. Squaring the integer wavelength wraps.
+    integers = jnp.array([500], jnp.int16)
+    np.testing.assert_array_max_ulp(
+        np.asarray(conv.w_per_nm_per_m2_to_cgs_per_wavenumber(1.0, integers)),
+        np.array([25.0]),
+        4,
+    )
+    np.testing.assert_array_max_ulp(
+        np.asarray(conv.cgs_per_wavenumber_to_w_per_nm_per_m2(25.0, integers)),
+        np.array([1.0]),
+        4,
+    )
     wave = jnp.array([4000.0, 10000.0, 18500.0])
     temperature = jnp.array([[200.0], [350.0]])
     photons = planck_photon_radiance(wave, temperature)

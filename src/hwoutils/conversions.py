@@ -86,7 +86,8 @@ def w_per_nm_per_m2_to_photons_per_nm_per_m2(flux_w, wavelength_nm):
     Returns:
         Flux density [photons/s/nm/m^2], with the same per-sr factor as the input.
     """
-    return flux_w / (const.h * const.c / (wavelength_nm * const.nm2m))
+    # In this order nothing leaves the range of single precision, slopes included.
+    return flux_w * (const.nm2m / (const.h * const.c)) * wavelength_nm
 
 
 def w_per_nm_per_m2_to_cgs_per_wavenumber(flux_w, wavelength_nm):
@@ -102,7 +103,8 @@ def w_per_nm_per_m2_to_cgs_per_wavenumber(flux_w, wavelength_nm):
     Returns:
         Flux density [erg/s/cm^2/(cm^-1)], with the same per-sr factor as the input.
     """
-    return flux_w * (const.J2erg * const.cm22m2 / const.cm2nm) * wavelength_nm**2
+    scale = const.J2erg * const.cm22m2 / const.cm2nm
+    return flux_w * scale * wavelength_nm * wavelength_nm
 
 
 def cgs_per_wavenumber_to_w_per_nm_per_m2(flux_cgs, wavelength_nm):
@@ -115,7 +117,8 @@ def cgs_per_wavenumber_to_w_per_nm_per_m2(flux_cgs, wavelength_nm):
     Returns:
         Flux density [W/m^2/nm], with the same per-sr factor as the input.
     """
-    return flux_cgs / wavelength_nm**2 / (const.J2erg * const.cm22m2 / const.cm2nm)
+    scale = const.J2erg * const.cm22m2 / const.cm2nm
+    return flux_cgs / scale / wavelength_nm / wavelength_nm
 
 
 def mag_to_flux_jy(mag):
