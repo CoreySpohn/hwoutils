@@ -6,7 +6,6 @@ import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
 from hwoutils import linalg
-from hwoutils.numerics import safe_norm
 from hwoutils.precision import require_float64
 
 
@@ -31,20 +30,18 @@ class Quadratic(eqx.Module):
     Construct from whitened rows, optionally including prior rows, or from
     information when only products are available. A score override changes
     the linear term independently of the transformed residual. The offset
-    carries constants from profiling such models.
+    carries half the square of the residual that no parameter reaches.
 
     Attributes:
         layout: Static parameter order.
         R: Upper triangular design or None.
         z: Rotated target vector or None.
-        rho: Norm of the residual outside the retained rows or None.
         g: Negative cost gradient.
     """
 
     layout: Layout
     R: jax.Array | None
     z: jax.Array | None
-    rho: jax.Array | None
     g: jax.Array
     _information: jax.Array | None
     _offset: jax.Array
@@ -56,7 +53,6 @@ class Quadratic(eqx.Module):
             self.g,
             self.R,
             self.z,
-            self.rho,
             self._information,
             self._offset,
         )
@@ -66,7 +62,6 @@ class Quadratic(eqx.Module):
         if self.R is None:
             if (
                 self.z is not None
-                or self.rho is not None
                 or self._information is None
                 or self._information.shape != (n, n)
             ):
@@ -75,8 +70,6 @@ class Quadratic(eqx.Module):
             self.R.shape != (n, n)
             or self.z is None
             or self.z.shape != (n,)
-            or self.rho is None
-            or self.rho.shape != ()
             or self._information is not None
         ):
             raise ValueError("Inconsistent square-root dimensions")
@@ -131,20 +124,19 @@ class Quadratic(eqx.Module):
             r = jnp.pad(q.T @ a, ((0, n - rows), (0, 0)))
             r = r + jax.lax.stop_gradient(jnp.triu(r) - r)
             z = jnp.pad(q.T @ y, (0, n - rows))
-            rho = jnp.zeros((), a.dtype)
+            rest = jnp.zeros((), a.dtype)
         else:
             q, r = jnp.linalg.qr(a, mode="reduced")
             z = q.T @ y
-            rho = safe_norm(y - q @ z)
+            rest = jnp.sum((y - q @ z) ** 2) / 2
         score = r.T @ z if g is None else jnp.asarray(g)
         return cls(
             layout or Layout(tuple(map(str, range(n)))),
             r,
             z,
-            rho,
             score,
             None,
-            jnp.zeros_like(rho),
+            rest,
         )
 
     @classmethod
@@ -167,7 +159,6 @@ class Quadratic(eqx.Module):
             layout or Layout(tuple(map(str, range(n)))),
             None,
             None,
-            None,
             score,
             h,
             jnp.asarray(c0, h.dtype),
@@ -183,7 +174,7 @@ class Quadratic(eqx.Module):
         """Cost at zero displacement."""
         if self.R is None:
             return self._offset
-        return self._offset + (self.z @ self.z + self.rho**2) / 2
+        return self._offset + self.z @ self.z / 2
 
     def solve(self, rhs):
         """Solve a nonsingular system for one or more right sides.
@@ -248,13 +239,11 @@ class Quadratic(eqx.Module):
             layout=self.layout,
             g=g,
         )
-        rho = safe_norm(jnp.stack((self.rho, other.rho, block.rho)))
         return Quadratic(
             self.layout,
             block.R,
             block.z,
-            rho,
             g,
             None,
-            self._offset + other._offset,
+            self._offset + other._offset + block._offset,
         )

@@ -70,3 +70,13 @@ def test_streaming_rows():
     np.testing.assert_allclose(
         result.H, 4 * np.eye(2), rtol=0, atol=float(ulps(16, 4.0))
     )
+
+
+def test_the_curvature_of_the_cost_of_an_exact_fit():
+    """Fails if a residual that is zero at the place loses its square beside it."""
+
+    def cost(x):
+        rows = jnp.array([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]])
+        return Quadratic.from_whitened(rows, jnp.array([0.0, 0.0, x])).c0
+
+    assert jax.hessian(cost)(0.0) == 1.0
