@@ -257,30 +257,25 @@ def test_host_grid_places_the_upper_support_edge_on_the_float64_knot(
     """Fails if a query is read as inside or outside the table on the wrong side.
 
     The last knot rounds down in float32 for ``520.3`` and up for ``450.7``
-    (float64 knots are their own anchors). The queries are the working-dtype
-    values one step below, at and one step above the rounded knot; a query is
+    (float64 knots are their own anchors). The queries are the values of the
+    dtype one step below, at and one step above the rounded knot; a query is
     inside exactly when it does not exceed the float64 knot, and the right
-    fill is zero.
+    fill is zero. Float32 is read in either lane.
     """
-    knot = precision.type(last_knot)
-    if precision == np.float32:
-        assert (float(knot) < last_knot) == (last_knot == 520.3)
-    queries = np.array(
-        [
-            np.nextafter(knot, precision.type(-np.inf)),
-            knot,
-            np.nextafter(knot, precision.type(np.inf)),
-        ],
-        dtype=precision,
-    )
-    out = interp_linear(
-        jnp.asarray(queries),
-        HostGrid([300.0, last_knot]),
-        jnp.asarray([0.5, 1.0], precision),
-        right=0,
-    )
-    inside = queries.astype(np.float64) <= last_knot
-    np.testing.assert_array_equal(np.asarray(out) != 0, inside)
+    assert (float(np.float32(last_knot)) < last_knot) == (last_knot == 520.3)
+    for dtype in dict.fromkeys((precision, np.dtype(np.float32))):
+        knot, far = dtype.type(last_knot), dtype.type(np.inf)
+        queries = np.array(
+            [np.nextafter(knot, -far), knot, np.nextafter(knot, far)], dtype
+        )
+        out = interp_linear(
+            jnp.asarray(queries),
+            HostGrid([300.0, last_knot]),
+            jnp.asarray([0.5, 1.0], dtype),
+            right=0,
+        )
+        inside = queries.astype(np.float64) <= last_knot
+        np.testing.assert_array_equal(np.asarray(out) != 0, inside)
 
 
 def test_host_grid_default_fills_clamp_to_the_end_samples(precision):
@@ -347,6 +342,12 @@ def test_compensated_bracket(precision):
     np.testing.assert_array_equal(read(3, np.array([[1, 1, small]])), [small])
     _, tangent = jax.jvp(lambda f: read(x, f), (table,), (table,))
     np.testing.assert_array_equal(tangent, table[:, 1])
+    # In 32 bits, whatever the lane: nearer to the lower knot and to the upper one.
+    ramp = jnp.asarray([[0, 4]], jnp.float32)
+    for part in (0.25, 0.75):
+        around = HostGrid([1 - part * gap, 1 + (1 - part) * gap])
+        got = interp_linear(jnp.float32(1), around, ramp, axis=1, tail="clamp")
+        np.testing.assert_array_equal(got, [4 * part])
 
 
 def test_actuator_gather(precision):
@@ -375,15 +376,36 @@ def test_actuator_gather(precision):
 
 
 def test_axis_tails(precision):
-    """Fails for implicit tails, swapped fills or extrapolation from a flat clamp."""
+    """Fails for implicit tails, swapped fills or extrapolation from a flat clamp.
+
+    One side that raises says nothing of the other one. A query beside the table by
+    less than 32 bits resolve is outside all the same.
+    """
     knots = [0, 1]
     samples = np.array([[2, 4], [1, 5]], dtype=precision)
     q = [-1, 2]
     actual = interp_linear(q, knots, samples, axis=1, left=-2, right="extrapolate")
     np.testing.assert_array_equal(actual, [[-2, -2], [6, 9]])
-    with pytest.raises(ValueError, match="outside"):
-        interp_linear(q, knots, samples, axis=1, tail="raise")
-    with pytest.raises(ValueError, match="policy"):
-        interp_linear(q, knots, samples, axis=1)
-    with pytest.raises(ValueError, match="increasing"):
-        interp_linear(q, [1, 1], samples, axis=1, tail=0)
+    for side, at, fine in (("left", -1, 2), ("right", 2, -1)):
+        with pytest.raises(ValueError, match="outside"):
+            interp_linear([0, at], knots, samples, axis=1, **{side: "raise"})
+        end = interp_linear(fine, knots, samples, axis=1, **{side: "raise"})
+        np.testing.assert_array_equal(end, samples[:, int(fine > 0)])
+    single = jnp.asarray([1, 2], jnp.float32), samples.astype(np.float32)
+    beside = interp_linear([1 - 1e-9, 1, 2, 2 + 1e-9], *single, axis=1, tail=0)
+    np.testing.assert_array_equal(beside, [[0, 0], [2, 1], [4, 5], [0, 0]])
+    tiny = float(np.finfo(precision).tiny) / 2
+    for at, table, options, message in (
+        (q, knots, {}, "policy"),
+        (q, knots, {"tail": "wrap"}, "Unknown tail policy"),
+        (q, knots, {"tail": 0, "left": 0}, "tail or separate"),
+        (q, [1, 1], {"tail": 0}, "increasing"),
+        (q, [0, tiny], {"tail": 0}, "resolvable"),
+        (np.array(q) * 1j, knots, {"tail": 0}, "must be real"),
+        (q, knots, {"tail": 0, "pointwise": True}, "match the query shape"),
+    ):
+        table = jnp.asarray(table, precision) if message == "resolvable" else table
+        with pytest.raises(ValueError, match=message):
+            interp_linear(at, table, samples[[0, 1, 0]], axis=1, **options)
+    with pytest.raises(ValueError, match="axis of its knots"):
+        interp_linear(q, knots, samples)

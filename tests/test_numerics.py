@@ -22,6 +22,7 @@ def test_roundoff_depth_and_spacing(precision):
     np.testing.assert_array_equal(jax.jit(numerics.ulp)(tiny), np.spacing(tiny))
     assert numerics.ulp(-scale) == unit
     assert numerics.ulp(-scale, np.float32) == np.spacing(np.float32(8))
+    assert numerics.ulp(jnp.asarray(scale) * 1j) == unit
     assert numerics.roundoff(scale, n_ops=3) == 3 * unit
     assert numerics.sum_roundoff(scale, 5) == 3 * unit
     assert numerics.sum_roundoff(scale, 8) == 3 * unit
@@ -107,6 +108,9 @@ def test_safe_roots_have_values_and_slopes_everywhere(precision):
     assert length[3] == 0 and not slope[3].any()
     np.testing.assert_array_equal(numerics.safe_norm(x.T, axis=0), length)
     assert numerics.safe_norm(jnp.array([jnp.inf, 1.0])) == jnp.inf
+    # Four squares that the dtype holds one by one, and not their sum.
+    edge = jnp.full(4, 0.9 * np.sqrt(info.max), dtype=precision)
+    np.testing.assert_allclose(numerics.safe_norm(edge), 2 * edge[0], rtol=info.eps)
     # Every axis at once, with complex entries of squared size 2, 4, 4 and 10.
     z = jnp.array([[1 + 1j, 2], [2j, 3 - 1j]])
     np.testing.assert_allclose(numerics.safe_norm(z, axis=None) ** 2, 20, rtol=1e-6)

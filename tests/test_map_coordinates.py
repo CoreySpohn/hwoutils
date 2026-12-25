@@ -33,6 +33,24 @@ class TestInterpolationOrders:
         read = map_coordinates(image, [jnp.zeros(1, jnp.float32)], order=0)
         assert read[0] == 2**24 + 1
 
+    def test_whole_numbers_are_rounded(self):
+        """Fails if a value between two whole numbers is cut and not rounded."""
+        image = jnp.array([0, 3, -3], jnp.int32)
+        read = map_coordinates(image, [jnp.array([0.6, 1.4, 1.9])], order=1)
+        assert read.dtype == jnp.int32 and read.tolist() == [2, 1, -2]
+
+    def test_a_read_without_a_meaning_is_refused(self):
+        """Fails if an axis, an order or a mode that is not there is taken."""
+        one = jnp.zeros(1)
+        for at, options, error in (
+            ([one], dict(order=1), ValueError),
+            ([one, 1j * one], dict(order=1), ValueError),
+            ([one, one], dict(order=2), NotImplementedError),
+            ([one, one], dict(order=1, mode="grid"), NotImplementedError),
+        ):
+            with pytest.raises(error):
+                map_coordinates(self.f_src, at, **options)
+
     def test_linear(self):
         """Order 1 (linear/bilinear) should match SciPy."""
         res_jax = map_coordinates(self.f_src, self.coords, order=1)

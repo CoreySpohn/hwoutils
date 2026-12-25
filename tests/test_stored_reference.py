@@ -5,7 +5,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from hwoutils.testing import PeakRtol, PeakUlps, stored_reference, ulps
+from hwoutils.testing import PeakRtol, PeakUlps, _stored_report, stored_reference, ulps
 
 pytest_plugins = ["pytester"]
 ENV = "HWOUTILS_TEST_REGEN"
@@ -51,11 +51,11 @@ def test_lane_accepts_a_name_or_a_dtype(store, precision):
 
 
 def test_integers_and_booleans_compare_exactly(store, precision):
-    """Fails if an integer or boolean leaf is allowed any difference."""
-    values = _values(precision, n=np.array([1, 2, 4]), flag=np.array([True, True]))
+    """Fails if an integer or boolean leaf is allowed any difference, or its order."""
+    values = _values(precision, n=np.array([1, 3, 2]), flag=np.array([True, True]))
     with pytest.raises(AssertionError) as error:
         stored_reference(store, precision, values, PeakUlps(10**6), ENV)
-    assert "n: 1 exact mismatches" in str(error.value)
+    assert "n: 2 exact mismatches" in str(error.value)
     assert "flag: 1 exact mismatches" in str(error.value)
 
 
@@ -112,15 +112,17 @@ def test_every_key_is_checked_and_reported_in_units_of_its_bound(store, precisio
 
 
 def test_shape_dtype_and_key_set_must_match(store, precision):
-    """Fails if a wrong shape or dtype, an extra or missing key goes unreported."""
-    values = _values(precision, x=np.zeros(2, precision), n=np.array([1, 2, 3.0]))
+    """Fails if a wrong shape, a narrower dtype or an extra or missing key passes."""
+    values = _values(
+        precision, x=np.zeros(2, precision), n=np.array([1, 2, 3], np.int32)
+    )
     values["extra"] = np.zeros(1)
     del values["flag"]
     with pytest.raises(AssertionError) as error:
         stored_reference(store, precision, values, PeakUlps(4), ENV)
     text = str(error.value)
     assert "x: shape (2,), stored (3,)" in text
-    assert "n: dtype float64, stored int64" in text
+    assert "n: dtype int32, stored int64" in text
     assert "extra: computed but not stored" in text
     assert "flag: stored but not computed" in text
     assert text.startswith("4 of 4 keys left the stored reference")
@@ -291,3 +293,11 @@ def test_pass_reports_worst_ratio_per_file_and_lane(pytester, monkeypatch, xdist
     quiet = pytester.runpytest_subprocess(*args[:3], "test_quiet.py")
     quiet.assert_outcomes(passed=1)
     assert "stored references" not in quiet.stdout.str()
+
+
+def test_the_worst_of_all_workers_is_kept(monkeypatch):
+    """Fails if the summary shows the ratio of the worker that ended last."""
+    monkeypatch.setattr(_stored_report, "_WORST", {})
+    for ratio, key in ((0.5, "a"), (0.9, "b"), (0.1, "c")):
+        _stored_report.merge([["ref.npz", "float64", ratio, key]])
+    assert _stored_report.export() == [["ref.npz", "float64", 0.9, "b"]]

@@ -285,6 +285,9 @@ def test_a_class_that_has_changed_is_refused_or_translated(path, today):
         name: str = eqx.field(static=True)
         curve: object = None
 
+    class Longer(Lens):
+        tilt: float = 0.0
+
     today("Lens", Renamed)
     with pytest.raises(FileError) as error:
         load(path)
@@ -297,6 +300,10 @@ def test_a_class_that_has_changed_is_refused_or_translated(path, today):
 
     lens = load(path, "[lens]", changed={f"{HERE}:Lens": translate})
     assert type(lens) is Renamed and lens.diameter_m.tolist() == [1.5, 2.0]
+
+    today("Lens", Longer)
+    with pytest.raises(FileError, match=r"The class has \['tilt'\]"):
+        load(path)
 
     today("Lens", None)
     with pytest.raises(FileError, match="has no Lens here"):
@@ -362,6 +369,29 @@ def test_a_file_runs_no_code_and_imports_no_stranger(path, tmp_path, monkeypatch
         with pytest.raises(FileError):
             load(path)
     assert "stranger" not in sys.modules
+
+
+def test_a_file_of_another_form_is_refused(path):
+    """Fails if a later form, another archive or a shape that is not true is read, or if
+    a list of refusals ends without saying that there are more."""
+    save(path, np.arange(3.0))
+    with zipfile.ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    header = json.loads(parts["tree.json"])
+    narrower = {**header, "arrays": [header["arrays"][0] | {"shape": [1]}]}
+    for other, words in (
+        (json.dumps({**header, "format": 2}), "has format 2, .* reads 1"),
+        (json.dumps(narrower), "its parts do not fit"),
+        (None, "was not written by hwoutils.files"),
+    ):
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("0.npy", parts["0.npy"])
+            if other is not None:
+                archive.writestr("tree.json", other)
+        with pytest.raises(FileError, match=words):
+            load(path)
+    with pytest.raises(FileError, match=r"\[19\].*\n  and 3 more$"):
+        save(path, [{1}] * 23)
 
 
 def test_an_array_that_is_not_the_one_that_was_written_is_refused(path):

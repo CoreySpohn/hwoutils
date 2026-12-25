@@ -37,3 +37,6 @@ def test_largest_batch_refuses_when_one_item_does_not_fit():
         largest_batch(10, 0, 5, fixed_bytes=6)
     with pytest.raises(ValueError, match="n_items"):
         largest_batch(0, 1, 10)
+    for per_item, fixed in ((-1, 0), (1, -1)):
+        with pytest.raises(ValueError, match="non-negative"):
+            largest_batch(1, per_item, 10, fixed_bytes=fixed)

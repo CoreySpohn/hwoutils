@@ -210,6 +210,8 @@ def test_single_precision_loses_what_it_must():
     rim = np.float32(-16) * step / step + np.float32(23)
     rim = np.concatenate((rim, np.float32([6.9999995, 39.000004])))
     assert np.all(READ.holds(rim, np.full(rim.shape, 20, np.float32)))
+    past = [6.5, 39.5, 20.0, 20.0], [20.0, 20.0, 6.5, 33.5]
+    assert not np.any(READ.holds(*past))
 
 
 @pytest.mark.float64_only(reason="host quadrature is compared to 1e-8")
