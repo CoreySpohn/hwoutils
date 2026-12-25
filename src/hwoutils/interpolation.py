@@ -161,7 +161,9 @@ def _places(x, knots, dtype):
     else:
         query = high = x.astype(dtype)
         low, above = 0, query > upper
-    i = jnp.searchsorted(keys, query, side="right") - 1
+    # The default is a loop, which a GPU enters anew for each read. In a loop over
+    # wavelengths its compiler can even refuse it.
+    i = jnp.searchsorted(keys, query, side="right", method="scan_unrolled") - 1
     i = jnp.clip(i, 0, max(keys.size - 2, 0))
     after = jnp.minimum(i + 1, keys.size - 1)
     dl = (high - anchor[i]) + (low - residual[i])
