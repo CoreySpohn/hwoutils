@@ -91,14 +91,17 @@ def test_array_stamps_cover_bytes_dtype_and_shape():
     )
     assert prov.stamp_value(host.reshape(1, 2)) == f"array:{dtype}:(1, 2):sha256:{sha}"
 
-    # Fill padding bytes too. A field-wise copy of strided records loses them.
+    # Fill padding bytes too. A field-wise copy of strided records loses them, and so
+    # may ``tobytes`` of the records. The bytes are taken before there are fields.
     records = np.empty(6, dtype=np.dtype([("a", "u1"), ("b", "i4")], align=True))
     records.view(np.uint8)[:] = np.arange(records.nbytes)
-    for array in (np.array("2000-01-01", dtype="datetime64[D]"), records[::-2]):
-        sha = hashlib.sha256(array.tobytes()).hexdigest()
+    each = records.view(np.uint8).reshape(6, -1)
+    day = np.array("2000-01-01", dtype="datetime64[D]")
+    for array, raw in ((day, day.tobytes()), (records[::-2], each[::-2].tobytes())):
+        sha = hashlib.sha256(raw).hexdigest()
         expected = f"array:{array.dtype.str}:{array.shape}:sha256:{sha}"
         assert prov.stamp_value(array) == expected
-        assert prov.stamp_tree(array) == _array_digest_by_hand(array)
+        assert prov.stamp_tree(array) == _array_digest_by_hand(array, raw)
 
     stamp = partial(prov.stamp_value, label="pixels")
     with pytest.raises(TypeError, match="pixels"):
@@ -197,13 +200,13 @@ def _framed(*parts):
     return b"".join(len(part).to_bytes(8, "big") + part for part in parts)
 
 
-def _array_digest_by_hand(array):
-    """The digest of a tree that is one array, from the stated preimage."""
+def _array_digest_by_hand(array, raw):
+    """The digest of a tree that is one array with the bytes ``raw``, from its rule."""
     dtype = array.dtype
     shape = _framed(b"shape", *(size.to_bytes(8, "big") for size in array.shape))
     named = (dtype.str.encode(), str(dtype.descr).encode(), dtype.name.encode())
     descriptor = _framed(b"array", b"", *named, shape, b"\0")
-    content = _framed(b"content", descriptor, hashlib.sha256(array.tobytes()).digest())
+    content = _framed(b"content", descriptor, hashlib.sha256(raw).digest())
     tree = _framed(b"tree", descriptor, _framed(b"leaf", b"", content))
     preimage = _framed(b"hwoutils.tree.v2", b"", b"full", tree)
     return f"tree:v2:full:sha256:{hashlib.sha256(preimage).hexdigest()}"
