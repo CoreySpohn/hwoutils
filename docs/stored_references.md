@@ -31,8 +31,8 @@ def test_outputs_match_stored(precision):
   there is no need to encode text as integers; string width is not part of the value.
   Shape and dtype must match. Object arrays are not supported.
 - A floating leaf passes when its largest absolute difference is within the bound of
-  its key. `PeakUlps(n)` allows `n` rounding operations at the largest magnitude of
-  the stored array (`hwoutils.testing.ulps`). `PeakRtol(r)` allows the fraction `r`
+  its key. `PeakUlps(n)` allows `n` rounding operations at the largest magnitude and in
+  the precision of the stored array. `PeakRtol(r)` allows the fraction `r`
   of that magnitude, for a bound measured on another machine. Give one bound for all
   keys, or a function from key to bound; anything else raises `TypeError`.
 - Non-finite entries (`inf`, `-inf`, `nan`) of a floating leaf must match in position
@@ -42,7 +42,8 @@ def test_outputs_match_stored(precision):
 - Every key is checked before the test fails. The failure lists each failing key with
   its worst difference, and the returned dictionary holds each key's worst difference
   in units of its bound (a value above one fails).
-- Keys that are computed but not stored, or stored but not computed, fail.
+- Keys that are computed but not stored, or stored but not computed, fail. So does a
+  comparison without any key.
 
 ## Margin on a passing run
 

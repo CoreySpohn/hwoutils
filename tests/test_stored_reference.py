@@ -124,6 +124,22 @@ def test_every_key_is_checked_and_reported_in_units_of_its_bound(store, precisio
     assert "flag" not in text
 
 
+def test_every_key_of_a_file_without_lanes_is_checked(tmp_path):
+    """Fails if a stored key with a slash in it can go missing without a word."""
+    path = tmp_path / "one.npz"
+    values = {"a": np.array(1), "camera/gain": np.array(2)}
+    np.savez(path, **values)
+    stored_reference(path, None, values, PeakUlps(1), ENV)
+    with pytest.raises(AssertionError, match="camera/gain: stored but not computed"):
+        stored_reference(path, None, {"a": np.array(1)}, PeakUlps(1), ENV)
+
+
+def test_a_comparison_of_nothing_fails(store):
+    """Fails if a lane that the file does not hold passes with no outputs."""
+    with pytest.raises(AssertionError, match="nothing to compare"):
+        stored_reference(store, "float16", {}, PeakUlps(1), ENV)
+
+
 def test_shape_dtype_and_key_set_must_match(store, precision):
     """Fails if a wrong shape, a narrower dtype or an extra or missing key passes."""
     values = _values(

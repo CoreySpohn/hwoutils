@@ -164,7 +164,8 @@ def stored_reference(
     Raises:
         TypeError: If ``bounds`` is neither a bound nor a function.
         ValueError: If ``regen_env`` is set to anything but ``1`` or the empty string.
-        AssertionError: If keys are missing or extra, or any leaf leaves its bound.
+        AssertionError: If keys are missing or extra, if there are none, or if any leaf
+            leaves its bound.
     """
     if not isinstance(bounds, PeakUlps | PeakRtol) and not callable(bounds):
         raise TypeError(
@@ -194,11 +195,9 @@ def stored_reference(
     )
     failures, ratios = [], {}
     with np.load(path) as stored:
-        expected = {
-            k
-            for k in stored.files
-            if k.startswith(prefix) and (name is not None or "/" not in k)
-        }
+        expected = {k for k in stored.files if k.startswith(prefix)}
+        if not expected | computed.keys():
+            raise AssertionError(f"{path.name} gives nothing to compare")
         for key in sorted(expected | computed.keys()):
             short = key.removeprefix(prefix)
             if key not in expected:
