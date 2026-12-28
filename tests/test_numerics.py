@@ -93,6 +93,9 @@ def test_uniform_axis_degenerate_and_invalid_inputs():
 def test_safe_roots_have_values_and_slopes_everywhere(precision):
     """Fails if a slope at zero is not zero, or a square leaves the range of the dtype.
 
+    Also if a leg of zero takes the other one with it, or if the root of a negative
+    number is a number.
+
     Truth: a 3, 4, 5 triangle at lengths whose squares are too small and too large for
     the dtype, and the unit vector as its slope. The zero vector stands in the same
     batch.
@@ -129,10 +132,12 @@ def test_safe_roots_have_values_and_slopes_everywhere(precision):
     np.testing.assert_allclose(slope[0][:3], 0.6, rtol=4 * info.eps)
     assert length[3] == slope[0][3] == slope[1][3] == 0
     assert jax.grad(numerics.safe_hypot)(0.0, 0.0) == 0
+    assert numerics.safe_hypot(0.0, -3.0) == numerics.safe_hypot(3.0, 0.0) == 3
 
     root = jax.vmap(jax.value_and_grad(numerics.safe_sqrt))
     value, slope = root(jnp.array([0, 4], dtype=precision))
     assert value.tolist() == [0, 2] and slope.tolist() == [0, 0.25]
+    assert jnp.isnan(numerics.safe_sqrt(-0.01))
 
 
 def test_host_values_in_two_parts_and_rounded_up():

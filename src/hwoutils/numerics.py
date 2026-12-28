@@ -199,8 +199,9 @@ def safe_sqrt(x) -> jax.Array:
         x: Real values, zero or more.
 
     Returns:
-        Square roots. The derivative of ``jnp.sqrt`` is infinite at zero, and the
-        product with a zero that comes before it is NaN.
+        Square roots, NaN below zero, so that an impossible variance is seen. The
+        derivative of ``jnp.sqrt`` is infinite at zero, and the product with a zero
+        that comes before it is NaN.
     """
     zero = x == 0
     return jnp.where(zero, 0, jnp.sqrt(jnp.where(zero, 1, x)))
