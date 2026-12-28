@@ -568,12 +568,15 @@ def test_watchdog_kills_a_runaway_test(pytester, tier):
     also where only slow tests have one."""
     pytester.makepyprojecttoml(
         '[project]\nname = "demo"\n[tool.testbudget]\ntrend = false\n'
-        f"rss_ceiling_gb = {0.001 if tier == 'unit' else 0}\n"
-        "slow_rss_ceiling_gb = 0.001\nrss_poll_s = 0.05\n"
+        f"rss_ceiling_gb = {100 if tier == 'unit' else 0}\n"
+        "slow_rss_ceiling_gb = 100\nrss_poll_s = 0.05\n"
     )
     mark = "@pytest.mark.slow\n" if tier == "slow" else ""
+    # Memory passes the ceiling once the test runs, however slow the start is.
     pytester.makepyfile(
-        test_demo=f"import pytest, time\n{mark}def test_hang():\n    time.sleep(20)\n"
+        test_demo="import pytest, time\nfrom hwoutils.testbudget import plugin\n"
+        f"{mark}def test_hang():\n"
+        "    plugin.current_rss_bytes = lambda: 10**12\n    time.sleep(20)\n"
     )
     result = pytester.runpytest_subprocess("-p", "hwoutils.testbudget.plugin")
     assert result.ret == 97
