@@ -102,6 +102,8 @@ def _compare(key, actual, expected, bound) -> tuple[str | None, float]:
     stored_finite = np.isfinite(expected)
     peak = np.max(np.abs(expected[stored_finite]), initial=0.0)
     allowed = bound(peak.astype(expected.real.dtype))
+    if not 0 <= allowed < np.inf:
+        raise ValueError(f"the bound of {key!r} is {allowed}, and it has to be finite")
     shift = worst / allowed if allowed > 0 else (0.0 if worst == 0 else np.inf)
     if shift > 1:
         problems.append(f"{worst:.3e} against bound {allowed:.3e}")
@@ -163,7 +165,8 @@ def stored_reference(
 
     Raises:
         TypeError: If ``bounds`` is neither a bound nor a function.
-        ValueError: If ``regen_env`` is set to anything but ``1`` or the empty string.
+        ValueError: If ``regen_env`` is set to anything but ``1`` or the empty string,
+            or if a bound is negative or not finite.
         AssertionError: If keys are missing or extra, if there are none, or if any leaf
             leaves its bound.
     """

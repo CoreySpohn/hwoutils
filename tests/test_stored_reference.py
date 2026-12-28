@@ -290,6 +290,14 @@ def test_a_bound_that_is_not_a_bound_raises_a_clear_error(store, precision, bad)
         stored_reference(store, precision, _values(precision), bad, ENV)
 
 
+@pytest.mark.parametrize("rtol", [np.inf, np.nan, -0.1])
+def test_a_bound_that_no_difference_can_leave_is_refused(store, precision, rtol):
+    """Fails if a bound without an end lets a change of sign pass."""
+    turned = _values(precision, x=-np.array([1.0, 2.0, 4.0], precision))
+    with pytest.raises(ValueError, match="has to be finite"):
+        stored_reference(store, precision, turned, PeakRtol(rtol), ENV)
+
+
 _REPORT_TESTS = """
 import numpy as np
 from hwoutils.testing import PeakUlps, stored_reference
