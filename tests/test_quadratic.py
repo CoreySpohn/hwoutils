@@ -106,3 +106,13 @@ def test_the_curvature_of_the_cost_of_an_exact_fit():
         return Quadratic.from_whitened(rows, jnp.array([0.0, 0.0, x])).c0
 
     assert jax.hessian(cost)(0.0) == 1.0
+
+
+def test_score_derivative_at_a_zero_column():
+    """A.T @ y has a derivative even when the rank of A changes."""
+
+    def score(x):
+        rows = jnp.diag(jnp.array([1.0, x]))
+        return Quadratic.from_whitened(rows, jnp.array([2.0, 3.0])).g[1]
+
+    assert jax.jit(jax.grad(score))(0.0) == 3.0

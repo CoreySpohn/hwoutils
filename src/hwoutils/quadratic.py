@@ -130,7 +130,8 @@ class Quadratic(eqx.Module):
             q, r = jnp.linalg.qr(a, mode="reduced")
             z = q.T @ y
             rest = jnp.sum((y - q @ z) ** 2) / 2
-        score = r.T @ z if g is None else jnp.asarray(g)
+        # The score stays smooth even where the QR factors change rank.
+        score = a.astype(r.dtype).T @ y if g is None else jnp.asarray(g)
         return cls(
             layout or Layout(tuple(map(str, range(n)))),
             r,
