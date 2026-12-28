@@ -98,6 +98,9 @@ class Epoch:
         shift ``jd1 - 2400000.5`` is exact for any ``jd1`` that is a multiple
         of 0.5 d, so the only rounding is that of the final differences.
 
+        On the scale "utc" this counts calendar days, and a day with a leap second has
+        86401 s. :func:`seconds_between` gives the elapsed time.
+
         Args:
             time: Object exposing ``jd1`` and ``jd2`` [d] (for example
                 ``astropy.time.Time``), which keeps sub-day precision. An
