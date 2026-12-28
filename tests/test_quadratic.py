@@ -55,6 +55,12 @@ def test_blocks_combine_into_one_model():
         data.add(turned)
 
 
+def test_whole_numbers_of_information_keep_a_cost_between_them():
+    """Fails if the cost takes the type of an identity matrix of integers."""
+    model = Quadratic.from_information(np.eye(2, dtype=int), c0=0.75)
+    assert (model.c0, model.H.dtype) == (0.75, np.float64)
+
+
 def test_one_cutoff_drops_the_same_directions_in_both_forms():
     """The eigenvalues are 1, 1e-6 and 1e-12, so a cutoff of 1e-9 drops the last.
 

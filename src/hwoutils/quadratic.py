@@ -6,6 +6,7 @@ import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
 from hwoutils import linalg
+from hwoutils.leaves import as_float_leaf
 from hwoutils.precision import require_float64
 
 
@@ -152,7 +153,7 @@ class Quadratic(eqx.Module):
         Returns:
             Information-only model.
         """
-        h = jnp.asarray(H)
+        h = as_float_leaf(H)
         n = h.shape[0]
         score = jnp.zeros(n, h.dtype) if g is None else jnp.asarray(g)
         return cls(
