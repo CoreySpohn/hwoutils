@@ -104,6 +104,36 @@ def test_precision_pair_uses_a_scale_for_near_zeros():
 @pytest.mark.float64_only(
     reason="Precision pair compares float64 and float32 in one process"
 )
+@pytest.mark.parametrize("last", [1, 10**6, 2**53])
+def test_precision_pair_compares_whole_numbers_exactly(last):
+    """Fails if an index or a flag that is off by one hides below the largest one.
+
+    A bound of 1e-5 of 10**6 is 10. The numbers 2**53 and 2**53 + 1 are one in float64.
+    """
+
+    def places(x):
+        return np.array([0, last]) + (x.dtype == np.float32)
+
+    with pytest.raises(AssertionError, match="whole numbers differ"):
+        precision_pair(places, (jnp.ones(2),), bound=1e-5)
+    precision_pair(lambda x: x > 0, (jnp.ones(2),), bound=0.0)
+
+
+@pytest.mark.float64_only(
+    reason="Precision pair compares float64 and float32 in one process"
+)
+def test_precision_pair_refuses_to_compare_nothing():
+    """Fails if one run is held against itself, or a computation without a result."""
+    for same in (jnp.ones(2, np.float32), np.arange(3), None):
+        with pytest.raises(ValueError, match="needs an argument in float64"):
+            precision_pair(lambda x: jnp.ones(2), (same,), bound=0.0)
+    with pytest.raises(AssertionError, match="nothing to compare"):
+        precision_pair(lambda x: None, (jnp.ones(2),), bound=0.0)
+
+
+@pytest.mark.float64_only(
+    reason="Precision pair compares float64 and float32 in one process"
+)
 @pytest.mark.parametrize("bad", [-1e-30, np.nan, np.inf, -np.inf])
 def test_precision_pair_refuses_a_bad_bound_or_scale(bad):
     """Fails if a negative or nonfinite bound or scale reaches the comparison."""

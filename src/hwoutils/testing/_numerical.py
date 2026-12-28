@@ -10,7 +10,7 @@ import numpy as np
 from jax.extend.core import ClosedJaxpr, Jaxpr
 from jax.extend.source_info_util import SourceInfo, summarize
 
-from hwoutils.leaves import canonical, is_traced, require_range
+from hwoutils.leaves import canonical, is_param, is_traced, require_range
 from hwoutils.numerics import roundoff
 from hwoutils.precision import float_dtype, require_float64
 
@@ -100,6 +100,8 @@ def precision_pair(
 ) -> None:
     """Compare the float64 reference with a float32 run, element by element.
 
+    Integer and boolean results have to be equal.
+
     Args:
         fn: Computation returning a pytree of numeric results.
         args64: Positional arguments with float64 or complex128 array leaves.
@@ -110,18 +112,30 @@ def precision_pair(
 
     Raises:
         PrecisionError: If the process does not have x64 enabled.
-        ValueError: If the bound or scale is negative or nonfinite.
-        AssertionError: If the shape, structure, finiteness, or bound check fails.
+        ValueError: If the bound or scale is negative or nonfinite, or if no argument
+            holds float64 or complex128, so that both runs are the same.
+        AssertionError: If the shape, structure, finiteness, or bound check fails, or
+            if the computation returns nothing.
     """
     require_float64("precision_pair")
     require_range("The relative error bound", bound, 0.0)
     if scale is not None:
         require_range("The comparison scale", scale, 0.0)
+
+    def wide(x):
+        return isinstance(x, float | complex) or (
+            is_param(x) and x.dtype in _WIDE_DTYPES
+        )
+
+    if not any(map(wide, jax.tree.leaves(args64))):
+        raise ValueError("precision_pair needs an argument in float64 or complex128")
     reference, structure = jax.tree.flatten_with_path(fn(*args64))
     args32 = canonical(args64, precision="float32")
     candidate, candidate_structure = jax.tree.flatten(fn(*args32))
     if structure != candidate_structure:
         raise AssertionError("The float32 and float64 outputs have different pytrees.")
+    if not reference:
+        raise AssertionError("The computation returns nothing to compare.")
     for (path, expected), actual in zip(reference, candidate, strict=True):
         label = jax.tree_util.keystr(path) or "<output>"
         expected, actual = np.asarray(expected), np.asarray(actual)
@@ -129,6 +143,10 @@ def precision_pair(
             raise AssertionError(f"{label}: float32 and float64 output shapes differ.")
         if not (np.all(np.isfinite(expected)) and np.all(np.isfinite(actual))):
             raise AssertionError(f"{label}: relative error requires finite outputs.")
+        if expected.dtype.kind in "biu" and actual.dtype.kind in "biu":
+            message = f"{label}: whole numbers differ between float32 and float64"
+            np.testing.assert_array_equal(actual, expected, err_msg=message)
+            continue
         dtype = np.result_type(expected, actual, np.float64)
         expected = expected.astype(dtype)
         magnitude = np.abs(expected)
