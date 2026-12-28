@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 
-from hwoutils.testing._numerical import ulps
 from hwoutils.testing._stored_report import record
 
 
@@ -16,8 +15,11 @@ from hwoutils.testing._stored_report import record
 class PeakUlps:
     """Allow ``n`` rounding operations at the peak magnitude of a stored key.
 
+    The rounding is that of the stored array. Outputs that NumPy worked out in float64
+    are held to float64 in the float32 lane too.
+
     Attributes:
-        n: Number of rounding operations, as in :func:`hwoutils.testing.ulps`.
+        n: Number of rounding operations.
     """
 
     n: int
@@ -31,7 +33,7 @@ class PeakUlps:
         Returns:
             The absolute bound.
         """
-        return float(ulps(self.n, peak))
+        return float(self.n * np.finfo(peak.dtype).eps * peak)
 
 
 @dataclass(frozen=True)

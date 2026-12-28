@@ -74,6 +74,19 @@ def test_ulps_bound_is_the_ulps_of_the_peak(store, precision):
     _bound_probe(store, precision, PeakUlps(100), allowed)
 
 
+def test_ulps_are_those_of_the_stored_precision(tmp_path):
+    """Fails if a float64 output is held to the rounding of a float32 lane.
+
+    One ULP of 1 is 2**-52 in float64 and 2**-23 in float32. The change of 2**-30 lies
+    between the two.
+    """
+    path = tmp_path / "host.npz"
+    np.savez(path, v=np.float64(1.0))
+    stored_reference(path, None, {"v": np.float64(1 + 2**-52)}, PeakUlps(1), ENV)
+    with pytest.raises(AssertionError, match="v: "):
+        stored_reference(path, None, {"v": np.float64(1 + 2**-30)}, PeakUlps(1), ENV)
+
+
 def test_relative_bound_scales_with_the_peak(store, precision):
     """Fails if a shift of 0.95 of the relative bound fails or 1.1 of it passes."""
     # tol: algorithm, 2% of peak
@@ -224,7 +237,7 @@ def test_non_finite_entries_match_by_position_and_value(tmp_path, dtype, recwarn
     np.savez(path, v=stored)
     stored_reference(path, None, {"v": stored.copy()}, PeakUlps(4), ENV)
     # The bound comes from the finite peak, 4, not from the infinite entries.
-    allowed = float(ulps(100, np.asarray(4.0, stored.real.dtype)))
+    allowed = 100 * np.finfo(dtype).eps * 4.0
     near = stored.copy()
     near[4] += 0.95 * allowed
     stored_reference(path, None, {"v": near}, PeakUlps(100), ENV)
