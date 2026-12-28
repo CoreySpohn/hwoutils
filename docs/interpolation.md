@@ -60,6 +60,9 @@ Integer results are rounded back to the input dtype; cast the input to float
 when fractional outputs are required. Complex samples are supported with real
 coordinates. Floating and complex outputs retain the input dtype.
 
+A NaN or infinite sample reaches every place whose stencil holds it, also where its
+weight is zero, as at a neighboring sample. Fill bad pixels before the read.
+
 Cubic interpolation has negative lobes. Clipping negative values changes the
 integral and should be an explicit downstream decision.
 
