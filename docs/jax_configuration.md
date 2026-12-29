@@ -64,22 +64,26 @@ export JAX_ENABLE_X64=True
 export JAX_PLATFORMS=cpu
 ```
 
+Under pytest, an installed hwoutils sets the precision from its lane and ignores
+`JAX_ENABLE_X64`. Choose float64 there with `--precision=float64`, or with
+`default_precision = "float64"` under `[tool.pytest.ini_options]`.
+
 ### Keep compiled programs between sessions
 
 JAX compiles a function when it runs first, and forgets the program when Python ends. So
-every session waits again: 56 s for an example that makes a first image, and 188 s for
-one that fits two frames, on one core of a server. Two lines in the shell profile keep the
-programs in a folder:
+every session waits again. On one core of a server, an example of the suite's libraries
+that makes a first image waits 56 s, and one that fits two frames 188 s. Two lines in the
+shell profile keep the programs in a folder:
 
 ```bash
 export JAX_COMPILATION_CACHE_DIR=$HOME/.cache/jax
 export JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0
 ```
 
-The second session then takes 26 s and 58 s, and its numbers are the same to the last
-bit. By default JAX keeps only what took a second to compile. Most programs here are
-small, and there are hundreds, so the second line counts too. The folder grows by 2 to
-15 MB for each script. It can be deleted at any time.
+For these two examples the second session then takes 26 s and 58 s, and its numbers are
+the same to the last bit. By default JAX keeps only what took a second to compile. Most
+programs of these libraries are small, and there are hundreds, so the second line counts
+too. For these examples the folder grows by 2 to 15 MB for each script. It can be deleted at any time.
 
 A program belongs to one kind of processor and one version of JAX. If different machines
 share a home folder, give each its own. Keep the folder where nobody else can write: JAX
@@ -89,14 +93,26 @@ runs what it finds there.
 
 ## Pytest precision lanes
 
-An installed `hwoutils` registers its precision plugin with pytest. Select a
+An installed `hwoutils` registers its precision plugin with pytest. A lane is the
+JAX floating-point precision, float32 or float64, of a whole pytest run. Select a
 lane with `pytest --precision=float32` or `pytest --precision=float64`. The
-`default_precision` pytest setting defaults to `float32`. Pytest applies the
+`default_precision` pytest ini key, set under `[tool.pytest.ini_options]` in
+`pyproject.toml`, defaults to `float32`. Pytest applies the
 selected lane before importing its initial `conftest.py` files, including in
 xdist workers.
 
+The plugin gives tests a session fixture `precision`, the lane as a NumPy
+dtype (`float32` or `float64`). A test marked `@pytest.mark.float32_only(reason)`
+runs only in the float32 lane, and one marked `@pytest.mark.float64_only(reason)`
+only in the float64 lane. In the other lane the test is deselected.
+
 For source checkouts or when plugin auto-loading is disabled, use
 `pytest -p hwoutils.testing.precision --precision=float64`.
+
+An installed `hwoutils` also registers `hwoutils.testing.recorded_properties`. It
+turns NumPy and JAX scalars and arrays given to `record_property`, also inside
+lists, tuples and dicts, into Python lists and scalars, so that pytest-xdist can
+send them. Disable it with `-p no:hwoutils.testing.recorded_properties`.
 
 ## `enable_x64`
 
@@ -109,10 +125,10 @@ enable_x64()  # enable float64
 enable_x64(False)  # float32, unless JAX_ENABLE_X64 is set to true
 ```
 
-### The `jax.enable_x64()` context manager (JAX >= 0.8.0)
+### The `jax.enable_x64()` context manager
 
-As of JAX 0.8.0 (Oct 2025), there is a built-in context manager for
-temporarily enabling 64-bit precision:
+JAX has a built-in context manager for temporarily enabling 64-bit
+precision:
 
 ```python
 import jax
@@ -140,7 +156,8 @@ precision without affecting the rest of the program.
 |---|---|
 | Entire program needs float64 | `enable_x64()` at top of entry point |
 | One test or function needs float64 | `with jax.enable_x64():` block |
-| CI / batch jobs | `JAX_ENABLE_X64=True` env var |
+| CI / batch jobs outside pytest | `JAX_ENABLE_X64=True` env var |
+| A pytest run | `--precision=float64` |
 
 ---
 
@@ -191,8 +208,6 @@ jax.config.update("jax_num_cpu_devices", 4)
 
 ## Quick Reference
 
-This preamble assumes yippy and orbix are installed.
-
 ```python notest
 # Standard preamble for application scripts
 import jax
@@ -203,8 +218,6 @@ set_platform("cpu")
 
 # Now safe to import JAX-based libraries and do work
 import jax.numpy as jnp
-from yippy import open_yip
-from orbix.system import System
 ```
 
 ### Debugging checklist

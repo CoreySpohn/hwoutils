@@ -6,7 +6,9 @@ that keep a model to it. It needs the `jax` extra.
 
 ## The rule
 
-Every leaf of an owned model is a `jax.Array`. Floating leaves have one strong working precision per model,
+Every leaf of an owned model is a `jax.Array`. A model is owned by a library when its class, or any class
+it inherits from, is defined in one of the library's top-level packages. `is_owned(module, packages)` in
+`hwoutils.leaves` makes this test. Floating leaves have one strong working precision per model,
 float32 or float64, with a matching complex dtype. Integer and boolean leaves keep their kind. A NumPy array, a NumPy
 scalar or a Python number is never a leaf: a Python number lives on a `static=True` field, or it is converted.
 
@@ -20,9 +22,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from hwoutils import enable_x64
 from hwoutils.leaves import as_float_leaf, as_leaf, check_tree
 
-jax.config.update("jax_enable_x64", True)
+enable_x64()  # before the first array of the script
 
 
 class Disk(eqx.Module):
@@ -103,8 +106,9 @@ to float64 is exact and requires x64.
 
 The check flags NumPy leaves, Python numbers, weakly typed arrays, and unsupported working dtypes
 (including float16 and bfloat16). Typed PRNG keys and integer and boolean arrays
-are valid. Both enter every Module except those of third-party packages (the Equinox `nn` layers, Diffrax,
-Interpax), whose own fields are not ours to constrain. Name others in `foreign=`. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
+are valid. Both enter every Module except those of the third-party packages in `hwoutils.leaves.FOREIGN_PACKAGES`:
+Equinox as a whole (its `nn` layers and wrappers, but not `eqx.Partial`, whose bound arguments are checked),
+Diffrax, Interpax, Lineax and Optimistix. Their own fields are not ours to constrain. Name others in `foreign=`. The public `is_foreign(node, foreign=())` predicate identifies these opaque Modules.
 
 ## Three predicates
 

@@ -543,7 +543,7 @@ def stamp_tree(
     Returns:
         ``tree:v2:<coverage>:sha256:<hex>``, or ``UNKNOWN`` for traced inputs.
         Digests that begin with ``tree:<leaf count>:`` are of an older form, which
-        gave one digest to some trees that differ. A check refuses them by name.
+        this function does not write. A check refuses them by name.
 
     Raises:
         ValueError: For unknown coverage.

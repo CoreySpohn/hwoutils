@@ -1,8 +1,7 @@
 """JAX runtime configuration helpers.
 
 Centralizes JAX platform and precision settings so that
-every library in the workspace uses the same API and stays current with
-upstream deprecations.
+every library that uses hwoutils sets them through the same API.
 """
 
 import os

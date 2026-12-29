@@ -44,7 +44,8 @@ _SCOPE_OWNERS = {
     ("hwoutils", "precision.py"),
     ("hwoutils", "testing", "precision.py"),
 }
-# The decompositions that hwoutils.linalg holds, under each of JAX's spellings.
+# The decompositions that hwoutils.linalg replaces, under each of JAX's spellings.
+# svdvals is hwoutils.linalg.svd(a, compute_uv=False).
 _JAX_LINALG = {
     f"jax.{module}.linalg.{name}"
     for module in ("numpy", "scipy", "lax")

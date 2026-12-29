@@ -1,11 +1,12 @@
 # hwoutils
 
-Shared utilities for the HWO direct imaging simulation suite.
+Shared utilities for the direct imaging simulation suite of the Habitable Worlds
+Observatory (HWO). The suite is the set of libraries listed below.
 
 ## Overview
 
 hwoutils provides common building blocks used across the HWO simulation
-libraries (yippy, orbix, coronagraphoto, photomancy):
+libraries (yippy, orbix, coronagraphoto, photomancy, spaceodyssey):
 
 - **JAX configuration** -- helpers to set precision, platform, and device
   count before JAX initializes
@@ -20,8 +21,16 @@ libraries (yippy, orbix, coronagraphoto, photomancy):
 - **Decompositions** -- `eigh`, `eigvalsh`, `svd` and `pinv` of JAX that keep a NaN
 - **Size checks** -- estimate, batch or refuse before a large allocation
 - **Files** -- write any tree of models to one file, and read it or a part of it again
-- **Model paths and blocks** -- dotted paths into a model, and the contract of a
-  free entry that owns a node of a model and writes it from its own coordinates
+- **Model paths** -- dotted paths that read, replace and compare a node of a model
+- **Status words** -- `hwoutils.status`, one bit for each reason that a value is not known
+- **Error bounds** -- `hwoutils.numerics`, roundoff bounds and comparisons in ulps
+- **Planck radiance** -- `hwoutils.planck`, the photon radiance of a black body and its inverse
+- **Quadrature** -- `hwoutils.quadrature`, Gauss-Legendre rules on the host
+- **Tables** -- `interp_linear`, piecewise-linear reads of a one-dimensional table
+- **Linearized models** -- `Quadratic` over the parameters of a `Layout`; `Quadratic` needs float64
+
+The guides below do not cover every module. The API reference describes every
+public name.
 
 ## Installation
 

@@ -105,9 +105,7 @@ def _map_coordinates(
 
     index_fixer = _INDEX_FIXERS.get(mode)
     if index_fixer is None:
-        raise NotImplementedError(
-            f"jax.scipy.ndimage.map_coordinates does not support mode {mode!r}"
-        )
+        raise NotImplementedError(f"map_coordinates does not support mode {mode!r}")
 
     if mode == "constant":
 

@@ -476,7 +476,7 @@ def test_rss_ceiling_stops_session(project):
     body = "def test_a():\n    pass\ndef test_b():\n    pass\n"
     result = project("rss_ceiling_gb = 0.001", body)
     assert result.ret == 97
-    result.stdout.fnmatch_lines(["*passed the 0.0 GB ceiling*"])
+    result.stdout.fnmatch_lines(["*passed the 0.0 GiB ceiling*"])
 
 
 def test_rss_growth_reported(project):

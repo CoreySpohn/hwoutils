@@ -349,7 +349,7 @@ def as_leaf(x: Any) -> jax.Array:
 
 
 as_array_leaf = as_leaf
-"""An older name of :func:`as_leaf`."""
+"""The same function as :func:`as_leaf`, under the name that ``hwoutils`` exports."""
 
 
 def _as_leaf(x, precision, *, bulk=False):

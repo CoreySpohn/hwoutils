@@ -38,7 +38,7 @@ _REACH = 8.0
 """Samples on each side that a filter takes, times ``1 - 2 * cycles``. With half of that
 the worst wave is read 100 times worse near the ends. With twice as many the noise of
 the samples grows there by factors of 10 to 1000."""
-_AT_ONCE = 2**21  # weights of filters, 16 MB of them
+_AT_ONCE = 2**21  # weights of filters, 16 MiB of them
 _REGISTERED = 1e-9  # tol: algorithm, a place on the rim of the room, in samples
 
 

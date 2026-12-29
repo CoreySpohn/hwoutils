@@ -62,6 +62,10 @@ changed = assign(optics, path, 6.0, convert=True)
 assert float(resolve(changed, "stages[1].op.shift")) == 6.0
 ```
 
+`as_float_leaf` is a field converter that turns a number into a float array of the
+working precision; [Leaves of a model](leaves.md) explains it. With `convert=True`,
+`assign` passes the new value through the converter of the field that it replaces.
+
 | Function | Use |
 |---|---|
 | `canonical_path` | Resolve names and numeric aliases to plain indices before comparing paths. |
@@ -75,9 +79,10 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 
+from hwoutils import enable_x64
 from hwoutils.model_paths import assign, join, paths_overlap, resolve
 
-jax.config.update("jax_enable_x64", True)
+enable_x64()  # before the first array of the script
 
 
 class Star(eqx.Module):
@@ -113,8 +118,10 @@ print(
 ```
 
 `join` builds a path from a prefix and a path relative to it, so that code written for a
-star at the root also works on a star nested inside a larger model. `paths_overlap` says
-whether two paths name the same node or one contains the other.
+star at the root also works on a star nested inside a larger model. `paths_overlap` compares
+spellings: it says whether two paths are equal, or one is a prefix of the other that ends at a
+`.` or `[`. Pass both through `canonical_path` first when they may use member names or numeric
+aliases.
 
 ```python continuation
 print(

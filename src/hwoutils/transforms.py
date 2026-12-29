@@ -112,8 +112,10 @@ def shift_image(
 
     Args:
         image: 2D input image.
-        shift_y: Shift in Y direction (pixels). Positive = Down.
-        shift_x: Shift in X direction (pixels). Positive = Right.
+        shift_y: Shift along the first axis (pixels). Positive moves content to
+            larger row indices, up when displayed with ``origin="lower"``.
+        shift_x: Shift along the second axis (pixels). Positive moves content to
+            larger column indices, to the right.
         order: Interpolation order passed to ``map_coordinates``. Default
             is 3, which uses the Keys cubic convolution kernel (see
             ``docs/interpolation.md``).

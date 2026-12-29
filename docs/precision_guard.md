@@ -4,12 +4,16 @@
 `tests/` of a repository for precision-contract violations. It uses only the
 standard library, so the pre-commit hook runs it without installing JAX, and it
 doubles as a pytest plugin (`pytest_plugins = ["hwoutils.precision_guard"]`)
-that adds one test named `precision-guard`. Findings fail the run when
-`precision_guard_enforce = true` is set in the pytest configuration.
+that adds one test named `precision-guard`. Findings fail the run with
+`--precision-guard-enforce`, or when `precision_guard_enforce = true` is set in
+the pytest configuration. Otherwise the test passes and keeps the findings in a
+report section, which `pytest -rP` prints.
 
 ## Rules
 
-Each rule enforces one numbered rule of the stack contract:
+Each rule has an id of the form `PREC-<n>`, which a waiver names. The ids number
+a longer list of precision rules for the libraries that use hwoutils. The guard
+checks eight of them, so the numbers skip.
 
 | Rule | Id | Refuses |
 | --- | --- | --- |
@@ -18,9 +22,12 @@ Each rule enforces one numbered rule of the stack contract:
 | `small-tolerance` | PREC-12 | An untagged float literal of 1e-5 or below used as a tolerance |
 | `default-close` | PREC-13 | `allclose` or `isclose` with a default tolerance |
 | `enable-x64` | PREC-14 | Any `enable_x64` scope or call in library `src/` |
-| `test-x64` | PREC-17 | A test module or conftest that sets or reads the x64 flag |
-| `jax-poisson` | PREC-21 | `jax.random.poisson` in `src/`: draw with `hwoutils.random.poisson` |
-| `jax-linalg` | PREC-22 | `eigh`, `eigvalsh`, `svd`, `svdvals` and `pinv` of `jax.numpy.linalg`, `jax.scipy.linalg` and `jax.lax.linalg` in `src/`: decompose with `hwoutils.linalg`, which keeps a NaN |
+| `test-x64` | PREC-17 | Setting the x64 flag or entering an `enable_x64` scope anywhere in a `conftest.py`, or outside any function of a test module. Reading the flag is allowed, and so is a scope inside a test function |
+| `jax-poisson` | PREC-21 | `jax.random.poisson` in `src/`: draw with `hwoutils.random.poisson`, which refuses a mean above 2.147e9 unless x64 is on |
+| `jax-linalg` | PREC-22 | `eigh`, `eigvalsh`, `svd`, `svdvals` and `pinv` of `jax.numpy.linalg`, `jax.scipy.linalg` and `jax.lax.linalg` in `src/`: decompose with `hwoutils.linalg` (`eigh`, `eigvalsh`, `svd`, `pinv`), which keeps a NaN; for singular values use `hwoutils.linalg.svd(a, compute_uv=False)` |
+
+In `tests/` only `test-x64` applies. The other seven rules are checked in `src/`
+only.
 
 ## Waivers
 

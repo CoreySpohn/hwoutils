@@ -2,7 +2,7 @@
 
 Load the plugin with ``pytest_plugins = ["hwoutils.testbudget.plugin"]`` in the
 top-level ``conftest.py`` and configure it under ``[tool.testbudget]`` in the
-library's ``pyproject.toml``.
+library's ``pyproject.toml``. The plugin needs the ``jax`` extra.
 """
 
 from hwoutils.testbudget.config import BudgetConfig, load_config

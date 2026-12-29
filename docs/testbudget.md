@@ -3,7 +3,8 @@
 `hwoutils.testbudget` is a pytest plugin that keeps a JAX test suite cheap. It
 fails or reports tests that run too long, counts JAX compiles, watches resident
 memory with a hard ceiling, optionally clears JAX caches between modules, and
-appends one summary line per session to a trend file.
+appends one summary line per session to a trend file. It needs the `jax` extra,
+and it uses `psutil` when that is installed.
 
 ## Adopting it
 
@@ -28,16 +29,17 @@ clear_caches = true
 
 Run the suite with `--budget-report` to see the slowest tests, tests that grew
 resident memory, and compiles per module. `--testbudget-mode report` or
-`--testbudget-mode enforce` overrides the file for one run, and
+`--testbudget-mode enforce` overrides the file for one run,
+`--testbudget-clear-caches on|off` overrides `clear_caches`, and
 `--testbudget-off` disables the guard.
 
-## Timing on GitHub and the cluster
+## Timing on hosted CI runners
 
-Hosted runners vary in speed. GitHub Actions sets `TESTBUDGET_TIMING=report`
-so time overruns appear in the report and the job can still pass. The
-warm-cache cluster run enforces the time budgets. Keep `mode = "enforce"`
-on GitHub to enforce `compile_budget(n)`, required tier reasons and compiled
-program limits. Module compile counts follow `module_mode`, which defaults
+Hosted runners vary in speed. Set `TESTBUDGET_TIMING=report` on them, so
+time overruns appear in the report and the job can still pass, and enforce
+the time budgets on a machine of steady speed with a warm compilation cache.
+Keep `mode = "enforce"` on the hosted runners to enforce `compile_budget(n)`,
+required tier reasons and compiled program limits. Module compile counts follow `module_mode`, which defaults
 to `mode`. Memory ceilings apply in every mode. The unique-program baseline
 check is independent of timing.
 
@@ -102,7 +104,9 @@ own process). A watchdog thread polls every `rss_poll_s` seconds and exits the
 process with code 97 when it passes `rss_ceiling_gb`, in any mode, so a runaway
 test stops long before the machine freezes. `slow_rss_ceiling_gb` sets a higher
 ceiling while a slow test runs. The report lists every test whose resident
-growth reaches `rss_growth_report_mb`.
+growth reaches `rss_growth_report_mb`. `rss_ceiling_gb` and
+`slow_rss_ceiling_gb` are in GiB (2**30 bytes), and `rss_growth_report_mb`
+is in MiB (2**20 bytes).
 
 ## Compiles
 
@@ -111,8 +115,7 @@ compile seconds. Only real compiles count: a program loaded from the persistent
 cache is excluded from both the count and the seconds. A warm cache therefore
 reports little or no compile cost, so compile budgets are meaningful on a cold
 cache: a cold CI runner, or a run with `TESTBUDGET_CACHE_DIR` pointed at an
-empty directory. Trend counts recorded before this accounting are not
-comparable, because a cache hit used to count as 2. The numbers come from the
+empty directory. The numbers come from the
 JAX monitoring events `/jax/core/compile/backend_compile_duration` (which also
 fires for a cache load) and `/jax/compilation_cache/cache_hits` (which marks
 that load). JAX records no event that only a real compile emits, so the plugin
@@ -174,15 +177,15 @@ after a run on the machine that enforces them.
 `timing_mode` gives the effective timing mode. `timing_violations` lists the
 sorted, distinct pytest node IDs of tests that exceeded their own time budget
 or exceeded it with fixture charges. The list includes overruns in both modes
-and across all workers so the cluster can rerun exactly those tests. A module
+and across all workers, so a later run can repeat exactly those tests. A module
 compile-seconds overrun has no individual test ID. Its message appears in
 `violations` alongside the per-test messages.
 
 ## Baseline and gate
 
-The baseline comparison reports wall time and real-compile counts separately
-because both depend on the cache and the runner. It tracks these quantities
-for each precision lane.
+The baseline comparison never compares wall time or real-compile counts,
+because both depend on the cache and the runner. The summary line of the run
+reports them. The baseline tracks these quantities for each precision lane.
 
 - **Unique programs** (gated): the number of distinct lowered modules, hashed
   without debug info, sent to the backend by all test processes together
@@ -215,33 +218,34 @@ pytest tests -m "not slow" -n 2 --dist loadfile --precision=float64 \
 The run prints every file whose count changed (`tests/test_a.py: 120 -> 140
 (+20)`), so a regeneration shows what it accepted. It keeps the existing
 `exec_s`. To set the execution baseline, run the tier at least five times
-on the warm-cache cluster and take the median with
+with a warm cache on the machine that enforces the time budgets, and take the
+median with
 
 ```bash
 testbudget exec-baseline tests/testbudget-baseline-float64.json budget-1.json ... budget-5.json
 ```
 
-With a budget summary and baseline, `.github/scripts/ci_summary.py` fails on
-unique programs over 1.05 times the baseline. It also fails on unexpected
-skips. The execution limit is twice the baseline. The script reads
-`TESTBUDGET_TIMING` and defaults to `enforce` when it is empty or unset.
-`--timing report` keeps the measured seconds and ratio in the job summary
-and leaves the timing verdict to the cluster. Use `--timing enforce` to
-apply the execution limit even when the environment selects `report`.
+A gate compares a budget summary with its baseline by
+`hwoutils.testbudget.baseline.compare(baseline, summary)`. Its `failures` list
+unique programs over 1.05 times the baseline (`UNIQUE_HEADROOM`) and execution
+seconds over twice the baseline (`EXEC_MULTIPLE`). With `exec_gate=False` the
+execution seconds are measured and not gated.
 
 ## Fixture and compilation cache
 
 With `clear_caches = true` an autouse module-scoped fixture calls
-`jax.clear_caches()` and `gc.collect()` after each module. Set
+`equinox.clear_caches()` (when Equinox is installed), `jax.clear_caches()` and
+`gc.collect()` after each module. Set
 `compile_cache = true` to enable the persistent compilation cache in
 `compile_cache_dir` (default `.jax_cache` under the project root; a
 `.gitignore` containing `*` is written inside). `TESTBUDGET_CACHE_DIR`
-overrides the directory.
+overrides the directory. The cache keeps only programs that took at least
+0.5 s to compile.
 
 ## Trend file
 
 Each session appends a JSON line (library, commit, invocation, tests, wall
-time, peak resident GB, compiles, compile seconds, violations, tests per
+time, peak resident GiB, compiles, compile seconds, violations, tests per
 tier, slowest five) to
 `~/hwo-data/testbudget/<library>.jsonl`. `trend_file` or
 `TESTBUDGET_TREND_FILE` changes the path, and `trend = false` turns it off.
@@ -264,10 +268,10 @@ All keys live under `[tool.testbudget]`. An unknown key is an error.
 | `library` | project name | trend file name |
 | `mode` | `report` | `report` or `enforce` |
 | `unit_s`, `medium_s`, `slow_s` | 5, 30, 300 | call-time budgets in seconds |
-| `rss_ceiling_gb` | 12 | per-process hard abort; 0 disables |
-| `slow_rss_ceiling_gb` | 0 | ceiling during slow tests; 0 means the same as above |
-| `rss_poll_s` | 0.5 | watchdog period |
-| `rss_growth_report_mb` | 500 | growth threshold for the report |
+| `rss_ceiling_gb` | 12 | per-process hard abort, GiB; 0 disables |
+| `slow_rss_ceiling_gb` | 0 | ceiling during slow tests, GiB; 0 means the same as above |
+| `rss_poll_s` | 0.5 | watchdog period, seconds |
+| `rss_growth_report_mb` | 500 | growth threshold for the report, MiB |
 | `module_compile_budget` | 0 | programs compiled or loaded per module; 0 disables |
 | `module_compile_budget_by_file` | empty | per-file overrides |
 | `module_compile_seconds` | 0 | compile seconds per module; 0 disables |

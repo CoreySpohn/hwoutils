@@ -1,8 +1,8 @@
 # Stored reference outputs
 
 `hwoutils.testing.stored_reference` compares a computation with outputs saved in an
-`.npz` file. Store a reference only when the change deletes the old route that could
-serve as a live comparison; otherwise compare against that route.
+`.npz` file. Store a reference only when no other code in the library computes the same
+outputs for a live comparison; otherwise compare against that code.
 
 ```python
 import numpy as np
@@ -55,9 +55,9 @@ pytest plugin prints them at the end of the run, so the CI log of a green run sh
 tests/reference/outputs.npz  float64   worst 0.25 of bound  (key position)
 ```
 
-Read it on the Linux runner: a ratio near 0.25 means the bound is four times the
-observed maximum, and a ratio above that means the Linux difference was larger than the
-one the bound was sized for. Failing calls print their ratios in the failure instead,
+Read it on a machine other than the one that wrote the file: a ratio near 0.25 means the
+bound is four times the observed maximum, and a ratio above that means the difference
+there was larger than the one the bound was sized for. Failing calls print their ratios in the failure instead,
 and nothing is printed when no stored reference ran. Consumers need nothing beyond the
 precision plugin they already load (the installed entry point, or `-p
 hwoutils.testing.precision`); under pytest-xdist the workers' ratios are merged on the
@@ -66,8 +66,10 @@ controller.
 ## Choosing a bound
 
 A bitwise pin made on one machine can fail on another, because XLA vectorizes
-differently. Take `n` as four times the larger of the largest differences observed on
-the two machines, and write that basis in the test's docstring. A bound that comes
+differently. Run the test on the machine that wrote the file and on each other machine
+that runs it. Take `n` as four times the largest difference observed on any of them, in
+units of `eps * peak`: the machine epsilon of the stored dtype times the largest finite
+magnitude of the stored key. Write that basis in the test's docstring. A bound that comes
 from amplified round-off (a Kalman update, say) is better stated with `PeakRtol` and
 its measurement.
 

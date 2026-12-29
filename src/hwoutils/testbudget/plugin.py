@@ -66,7 +66,7 @@ def pytest_addoption(parser):
         metavar="PATH",
         help="compare programs per file and execution seconds with this "
         "committed baseline and print the count changes (report only; "
-        "ci_summary.py gates)",
+        "hwoutils.testbudget.baseline.compare gives a verdict)",
     )
     group.addoption(
         "--budget-baseline-write",
@@ -498,8 +498,8 @@ class BudgetGuard:
             rss = current_rss_bytes()
             if ceiling > 0 and rss > ceiling * GB:
                 self._announce(
-                    f"\ntestbudget: resident memory {rss / GB:.1f} GB passed the "
-                    f"{ceiling:.1f} GB ceiling during {self.current_test}; "
+                    f"\ntestbudget: resident memory {rss / GB:.1f} GiB passed the "
+                    f"{ceiling:.1f} GiB ceiling during {self.current_test}; "
                     "aborting this process.\n"
                 )
                 os._exit(ABORT_EXIT_CODE)
@@ -522,8 +522,8 @@ class BudgetGuard:
         rss = current_rss_bytes()
         if ceiling > 0 and rss > ceiling * GB:
             pytest.exit(
-                f"testbudget: resident memory {rss / GB:.1f} GB passed the "
-                f"{ceiling:.1f} GB ceiling "
+                f"testbudget: resident memory {rss / GB:.1f} GiB passed the "
+                f"{ceiling:.1f} GiB ceiling "
                 f"after {item.nodeid}; stopping the session.",
                 returncode=ABORT_EXIT_CODE,
             )
@@ -981,7 +981,7 @@ class BudgetGuard:
         terminalreporter.section("testbudget")
         write(
             f"mode={self.cfg.mode} tests={len(records)} wall={final['wall_s']:.1f}s "
-            f"peak_rss={final['peak_rss_bytes'] / GB:.2f}GB "
+            f"peak_rss={final['peak_rss_bytes'] / GB:.2f}GiB "
             f"compiles={final['compiles']} "
             f"violations={len(final['violations'])} "
             f"compile_s={final['compile_s']:.1f}"
@@ -1020,12 +1020,12 @@ class BudgetGuard:
         ]
         write(
             f"tests growing resident memory by >= "
-            f"{self.cfg.rss_growth_report_mb:.0f} MB:"
+            f"{self.cfg.rss_growth_report_mb:.0f} MiB:"
         )
         for rec in sorted(grown, key=lambda r: r["rss_growth_mb"], reverse=True)[
             : TOP_N * 2
         ]:
-            write(f"  {rec['rss_growth_mb']:8.0f} MB  {rec['nodeid']}")
+            write(f"  {rec['rss_growth_mb']:8.0f} MiB  {rec['nodeid']}")
         write("compile count and seconds per module (top by seconds):")
         by_seconds = sorted(
             final["module_compile_s"].items(), key=lambda kv: kv[1], reverse=True

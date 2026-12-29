@@ -15,7 +15,8 @@ is stored once and stands in the same places again.
 
 **No code is stored, and none is run from a file.** A class or a function is stored
 by its import name. A lambda, a function made inside a function and any object that
-no rule here covers are refused by :func:`save`, all at once and each with its place.
+no rule here covers are refused by :func:`save`, in one message that gives the place
+of each (the first 20, then how many more).
 :func:`load` imports nothing outside :data:`PACKAGES`. A class of your own module is
 found if you have imported that module before.
 
@@ -540,7 +541,8 @@ def save(path: str | os.PathLike, tree: Any) -> None:
 
     Raises:
         FileError: If something in the tree has no form in a file. The message has
-            the place of each such thing, and the file at ``path`` is left alone.
+            the place of each such thing (the first 20, then how many more), and the
+            file at ``path`` is left alone.
     """
     writer, header = _encoded(tree)
     path = os.path.realpath(path)

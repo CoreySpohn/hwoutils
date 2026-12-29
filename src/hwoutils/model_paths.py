@@ -155,8 +155,10 @@ def assign(model, path: str, value, *, convert: bool = False):
 
 
 def paths_overlap(a: str, b: str) -> bool:
-    """Whether two model paths are equal or one names a node containing the other.
+    """Whether two model paths are equal or one is a prefix of the other, as spelled.
 
+    The paths are compared as strings. Pass both through :func:`canonical_path`
+    first when they may use member names or numeric aliases.
     The empty path (the model) overlaps every path.
     ``"dynamics.orbits"`` overlaps ``"dynamics.orbits"`` and ``"dynamics.orbits[0].ex"``
     but not ``"dynamics.orbits_extra"``.
@@ -166,7 +168,8 @@ def paths_overlap(a: str, b: str) -> bool:
         b: Second model path.
 
     Returns:
-        True when the paths are equal or one contains the other.
+        True when the paths are equal, or one is a prefix of the other that
+        ends at a ``.`` or ``[``.
     """
     short, long = sorted((a, b), key=len)
     if not short:

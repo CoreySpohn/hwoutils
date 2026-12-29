@@ -2,8 +2,9 @@
 
 `hwoutils.memory` holds the one rule the libraries follow before a large
 allocation: estimate the bytes in closed form, then either run the largest batch
-that fits or refuse. The limit is the keyword `max_bytes` (default
-`DEFAULT_MAX_BYTES`, 2 GiB; `None` disables the check) and the refusal is
+that fits or refuse. `admit` and `largest_batch` take the limit `max_bytes` as a
+required argument, and `None` disables the check. `DEFAULT_MAX_BYTES`, 2 GiB, is
+the default that the libraries give their own `max_bytes` keyword. The refusal is
 `MemoryLimit`, a `ValueError` raised before anything is allocated.
 
 ## Refuse one object
@@ -25,7 +26,7 @@ except MemoryLimit as err:
 ```python
 from hwoutils.memory import largest_batch
 
-# 10 000 items of 4 MB each, a 100 MB table held throughout, 1 GiB allowed
+# 10 000 items of 4 MiB each, a 100 MiB table held throughout, 1 GiB allowed
 batch = largest_batch(10_000, 4 * 2**20, 2**30, fixed_bytes=100 * 2**20)
 print(batch)  # 231
 ```

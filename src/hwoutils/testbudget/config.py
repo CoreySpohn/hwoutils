@@ -35,22 +35,25 @@ class BudgetConfig:
             first compile of the jitted functions the test exercises.
         medium_s: Call-time budget for a ``medium`` test, seconds.
         slow_s: Call-time budget for a ``slow`` test, seconds.
-        rss_ceiling_gb: Hard abort when one process exceeds this resident size.
-            Applies in every mode. Zero disables the ceiling.
-        slow_rss_ceiling_gb: Ceiling while a ``slow`` test runs. Zero means
-            use ``rss_ceiling_gb``.
+        rss_ceiling_gb: Hard abort when one process exceeds this resident size,
+            GiB (2**30 bytes). Applies in every mode. Zero disables the ceiling.
+        slow_rss_ceiling_gb: Ceiling while a ``slow`` test runs, GiB. Zero
+            means use ``rss_ceiling_gb``.
         rss_poll_s: Watchdog polling period, seconds.
         rss_growth_report_mb: Tests that grow resident memory by at least this
-            much are listed in the report.
+            much, MiB (2**20 bytes), are listed in the report.
         module_compile_budget: Maximum programs one test module compiles or
             loads from the persistent compilation cache, so the count does not
             depend on whether the cache is warm. Zero disables the check.
-        module_compile_budget_by_file: Per-file overrides keyed by file name.
+        module_compile_budget_by_file: Per-file overrides keyed by the module
+            path relative to the rootdir (``tests/test_foo.py``) or by the bare
+            file name. The path wins when both match.
         module_compile_seconds: Maximum backend compile seconds in one test
             module, real compiles only (persistent-cache loads are excluded).
             Zero disables the check. The value is used as written: the plugin
             applies no scale factor to any budget.
-        module_compile_seconds_by_file: Per-file overrides keyed by file name.
+        module_compile_seconds_by_file: Per-file overrides keyed like
+            ``module_compile_budget_by_file``.
         module_mode: Mode for module compile counts. Empty follows ``mode``.
         charge_fixture_setup: Judge each test on its call time plus the setup
             time of the fixtures it uses: all of a function-scoped fixture's
@@ -64,9 +67,11 @@ class BudgetConfig:
             setup plus call time minus backend compile seconds (real compiles
             and persistent-cache loads). Trace and lowering time stay in,
             because no cache removes them. Off keeps the call-time budget.
-        clear_caches: Run ``jax.clear_caches()`` and ``gc.collect()`` after
-            each test module.
-        compile_cache: Enable the persistent JAX compilation cache.
+        clear_caches: Run ``equinox.clear_caches()`` (when Equinox is
+            installed), ``jax.clear_caches()`` and ``gc.collect()`` after each
+            test module.
+        compile_cache: Enable the persistent JAX compilation cache, for programs
+            that took at least 0.5 s to compile.
         compile_cache_dir: Cache directory, relative to the project root. The
             ``TESTBUDGET_CACHE_DIR`` environment variable overrides it.
         trend: Append a session summary line to the trend file.
@@ -135,7 +140,8 @@ class BudgetConfig:
             tier: Tier name: ``unit``, ``medium`` or ``slow``.
 
         Returns:
-            Resident-size ceiling [GB] while the tier runs; zero means no ceiling.
+            Resident-size ceiling [GiB] while the tier runs; zero means no
+            ceiling.
         """
         if tier == "slow" and self.slow_rss_ceiling_gb > 0:
             return self.slow_rss_ceiling_gb

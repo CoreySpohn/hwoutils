@@ -30,6 +30,10 @@ What comes back is equal to the last bit, with the same types, dtypes and order.
 that stands in two places, like the flat field here, is stored once and stands in both places
 again. JAX arrays come back on the default device.
 
+A file records whether JAX ran with 64 bits when it was written. A JAX array of a 64-bit
+dtype, such as float64, cannot be read with x64 off: `load` raises `FileError` until
+`hwoutils.enable_x64()` is called.
+
 ## One part of a file
 
 The second argument of `load` is a [model path](model_paths.md). Only the arrays of that part
@@ -48,12 +52,14 @@ In a tree of modules the path goes on with field names, for example
 | Value | Rule |
 |---|---|
 | Equinox modules, dataclasses, named tuples | Stored by import name and fields. The class has to stand at the top of a module |
-| Tuples, lists, dicts | Order and key types are kept |
+| Tuples, lists, dicts, `OrderedDict`, `MappingProxyType` | Order and key types are kept |
 | JAX arrays, random keys, NumPy arrays and scalars, `HostTable` | Dtype, shape and bits are kept |
 | Functions and classes as values | Stored by import name, so only those that a module holds by name |
+| Enum members, `functools.partial`, NumPy dtypes that are not structured | Stored by import name and value |
 | Lambdas, functions inside functions, open files, sets, arrays of Python objects | Refused |
 
-`save` lists everything that it refuses, each with its place, and writes nothing.
+`save` lists what it refuses, each with its place (the first 20, then how many more), and
+writes nothing.
 
 ```python continuation
 try:
@@ -68,7 +74,7 @@ path of the value that it picks.
 
 ## No code comes from a file
 
-A file holds names and numbers. `load` imports the packages of the suite, JAX, Equinox and a
+A file holds names and numbers. `load` imports the packages of the [suite](index.md), JAX, Equinox and a
 few beside them (`hwoutils.files.PACKAGES`), and nothing else that a file may name. If a class
 is your own, import its module before you load the file. Functions of the standard library are
 refused.
@@ -102,6 +108,10 @@ def from_old_file(fields):
 start = load(path, "[start]", changed={"hwoutils.epoch:Epoch": from_old_file})
 assert start.scale == "utc"
 ```
+
+`load` asks the converters and checks of the classes only at the x64 setting that wrote the
+file. At the other setting it does not ask them, and warns with
+`hwoutils.provenance.UnverifiedWarning`.
 
 **What this cannot find:** a field that kept its name and its type but means something else,
 for example arcseconds where it was milliarcseconds. If you change what a field means, give it

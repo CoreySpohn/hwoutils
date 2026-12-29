@@ -1,5 +1,6 @@
-"""Unit-area reconstruction kernels in sample spacings.
+"""Reconstruction kernels in sample spacings.
 
+The cubic B-spline has unit area and peak 2/3. The Kaiser kernels have peak 1.
 The default backend is JAX. Pass xp=numpy to build static host tables with
 the same formulas. Stencils leave edge handling to the caller.
 """

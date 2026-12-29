@@ -9,9 +9,14 @@ Choose the operation according to what the samples mean:
 | `kernels.kaiser_sinc` | Weights of band-limited samples for a read between them: a sinc under a Kaiser window | The weights of one read add to 1 only to the error of the kernel. Divide by their sum for an exact total |
 | `correlate_separable` | Image samples weighted by centered row and column kernels | Unit-sum kernels preserve total flux with periodic padding, or with zero padding when the filtered support fits inside the frame |
 | `optixstuff.grids.resample` | An optixstuff `Image` read on another `PixelGrid`, also a turned one | Smooth where pixels get smaller. Keeps the sum where they get larger or are turned |
-| `resample_flux` | Surface brightness sampled at target pixel centers, then scaled by target area | For smaller pixels only. It loses light where they get larger or are turned |
+| `resample_flux` | Surface brightness sampled at target pixel centers, then scaled by target area | For smaller pixels only. It does not keep the sum where they get larger or are turned |
 | `optixstuff.grids.integrate_footprints` | Piecewise-constant density on an optixstuff `PixelGrid`; it lives in optixstuff | Sums covered source flux within each target cell |
 | `rotate_image` | Periodic Fourier interpolation on a zero-padded grid | Finite-grid, Nyquist, and cropping errors require convergence checks |
+
+`map_coordinates` is in `hwoutils.map_coordinates`. `resample_flux`, `rotate_image` and
+`shift_image` are in `hwoutils.transforms`. `ShortRead`, `correlate_separable` and `kernels`
+are importable from `hwoutils`. The two `optixstuff` rows belong to the separate package
+optixstuff, which no extra of hwoutils installs.
 
 ## Reads between band-limited samples
 
@@ -29,17 +34,26 @@ x, y = 33.5, 34.25
 read = ShortRead(cycles=0.375, count=69)  # samples 0.375 of the finest wave apart
 table = read.filtered(samples)  # (..., y, x), once
 values = read.at(table, x, y)  # places in samples from the first one
-read.error  # 4e-5: the worst wave, anywhere in the room
+read.error  # 4e-5: the worst wave, anywhere between the margins
 ```
 
-A read weighs 10 by 10 samples and is right to `read.error`. A sinc under a window needs
-32 by 32 for that. `read.deposit(light, x, y)` puts light at any places onto the samples:
+`cycles` is the highest frequency of the samples, in cycles per sample. For an image
+behind a pupil it is the sample spacing divided by the wavelength over the diameter, so
+samples 0.375 of lambda/D apart have `cycles=0.375`.
+
+A read weighs `points` by `points` samples, 10 by 10 by default, and is right to
+`read.error`. A sinc under a window needs
+26 by 26 for that. `read.deposit(light, x, y)` puts light at any places onto the samples:
 it is the exact transpose, so an optic that knows the images of the samples gives the
 image of that light.
 
-The first and last 7 samples of each axis only serve the reads further in. A place
-outside of this room is read as zero, and `read.holds(x, y)` tells it from a dark one.
+The first and last `margin` samples of each axis, 7 by default, only serve the reads
+further in. The places between them are the room. A place outside of this room is read
+as zero, and `read.holds(x, y)` tells it from a dark one.
 Finer detail than `cycles` is read wrongly without a sign.
+
+`ShortRead` raises `ValueError` for `cycles` outside 0 to 0.5 (both excluded), an odd
+`points`, a `margin` below `points / 2`, and a `count` of `2 * margin` or fewer.
 
 ## Keys cubic interpolation
 
@@ -58,6 +72,7 @@ multiply its flux by nine. Smooth, adequately sampled PSFs usually have much
 smaller errors, but their photometry must be checked for the chosen sampling.
 
 Boundary modes are `constant`, `nearest`, `wrap`, `mirror`, and `reflect`.
+Orders 0, 1, and 3 exist. Any other order or mode raises `NotImplementedError`.
 `constant` substitutes `cval` for individual out-of-bounds stencil samples.
 Coordinates are real and retain fractional values even for integer input.
 Integer results are rounded back to the input dtype; cast the input to float
@@ -72,10 +87,11 @@ integral and should be an explicit downstream decision.
 
 ## Smooth resampling versus pixel integration
 
-Use `optixstuff.grids.resample` for the light of an image. `resample_flux` is the older
-form. For smaller pixels both give the same numbers. For pixels 1.5 times as large, or
-turned by 30 degrees at the same size, `resample_flux` differs by 2 to 3 percent of the
-peak of a source 2 pixels wide.
+Use `optixstuff.grids.resample` for the light of an image. For smaller pixels
+`resample_flux` gives the same numbers. For pixels 1.5 times as large it does
+not: a Gaussian with a sigma of 2 pixels differs by 3 percent of its peak. One
+with a full width at half maximum of 2 pixels differs by half of its peak, and
+its sum is 13 percent too large.
 
 `resample_flux` centers both grids geometrically and performs inverse affine
 mapping for scaling and rotation. Its output equals interpolation of the
@@ -93,7 +109,8 @@ conserving a global sum alone does not establish correct local photometry.
 `rotate_image(image, rotation_deg, *, pad_factor=0.5, center=None)` rotates
 counter-clockwise when displayed with `origin="lower"`. The default center is
 `((N-1)/2, (N-1)/2)`. FITS optical centers can differ, so pass `center=(row, column)`
-explicitly when rotating around the optical axis.
+explicitly when rotating around the optical axis. An image that is not square raises
+`ValueError`.
 
 The implementation applies right-angle array turns followed by three shears
 with native FFT frequency ordering. Horizontal shears pair column frequencies
@@ -111,7 +128,8 @@ with an alternating-pixel pattern and is not a promise of exact unitarity.
 4N-1. Larger padding remains available for precision wings and edge content.
 A geometric buffer suppresses wrap-around but does not guarantee zero error
 from finite periodic interpolation. Compare increasing padding for the science
-measurement of interest. Translation helpers retain their existing 1.5 default.
+measurement of interest. The shear helpers of `hwoutils.fft` (`fft_shear_setup`,
+`fft_shear_x`, `fft_shear_y`) default to `pad_factor=1.5`.
 
 The residual shear path executes even at zero angle, preserving the local angle
 derivative at multiples of 90 degrees. Identity outputs therefore agree to FFT

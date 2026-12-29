@@ -23,20 +23,23 @@ assert abs(period_d - 365.257) < 0.01
 
 `GM_SUN_AU3_PER_D2` is `G * Msun2kg`, the product of the gravitational constant
 in AU, kilograms and days and the solar mass. The module groups its names by what
-they hold, and each name states its unit in its form:
+they hold:
 
 | Group | Names |
 | --- | --- |
 | Mathematical | `two_pi`, `log_sqrt_2pi`, `GAUSSIAN_FWHM_FACTOR` |
-| Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `G`, `Jy`, `bar2dyn_cm2` |
+| Physical, SI | `h`, `c`, `k_B`, `sigma_SB`, `G_si`, `Jy` |
+| Orbital (AU, kg, day) | `G`, `GM_SUN_AU3_PER_D2` |
 | Photometric zero points | `AB_ZERO_POINT_JY`, `JOHNSON_V_VEGA_ZERO_POINT_JY` |
 | Length | `nm2m`, `m2nm`, `um2m`, `AU2m`, `m2AU`, `pc2m`, `pc2AU`, `Rearth2m`, `Rsun2m`, `PLANCK_C2_UM_K` |
-| Mass | `Msun2kg`, `Mearth2kg`, `Mjup2kg`, `GM_SUN_AU3_PER_D2` |
+| Mass | `Msun2kg`, `Mearth2kg`, `Mjup2kg` |
 | Angle | `rad2arcsec`, `arcsec2rad`, `mas2arcsec`, `arcsec2mas`, `deg2rad`, `rad2deg`, `deg2arcsec`, `arcmin2arcsec` |
 | Time | `d2s`, `hour2s`, `yr2d`, `yr2s`, `J2000_JD`, `MJD_ZERO_JD` |
+| Pressure | `bar2dyn_cm2` |
 
-A name such as `AU2m` reads "AU to metres": multiply a length in AU by it to get
-metres.
+The physical constants are SI, except `G`, which is in AU^3 kg^-1 d^-2. Conversion
+factors state their units in their names. A name such as `AU2m` reads "AU to
+metres": multiply a length in AU by it to get metres.
 
 ## A conversion is a function
 
@@ -67,7 +70,8 @@ assert abs(flux_jy - const.AB_ZERO_POINT_JY * 10 ** (-0.4 * 22.0)) < 1e-15
 
 Surface brightness, as the dust in and around a planetary system is quoted, goes
 between AB magnitudes per square arcsecond, power units, photon units and MJy per
-steradian. Everything here is per nanometer. None of it loads JAX.
+steradian. The power and photon units are per nanometer. MJy per steradian is per
+hertz. None of it loads JAX.
 
 ```python continuation
 radiance_w = conv.ab_mag_per_arcsec2_to_w_per_nm_per_m2_per_sr(22.0, 550.0)
@@ -79,7 +83,8 @@ assert abs(mag - 22.0) < 1e-12
 
 ## An epoch is where time offsets start
 
-Traced code carries times as plain arrays of days from a day zero. In float32 such a
+The libraries compute with JAX, which works in float32 unless 64 bits are enabled, and
+their compiled functions carry times as plain arrays of days from a day zero. In float32 such a
 time steps by less than a second for the first 128 days and by 42 seconds after 20
 years, where an absolute Julian date steps by a quarter of a day. The day zero is an
 `hwoutils.epoch.Epoch`, a two-part Julian date on one time scale, and it turns
@@ -94,6 +99,9 @@ print(time_d)
 assert float(time_d) == 365.25
 assert float(epoch.jd(time_d)) == const.J2000_JD + 365.25
 ```
+
+A bare number is refused with `TypeError`, because a Julian date and a modified Julian
+date cannot be told apart: name it `jd=` or `mjd=`.
 
 An epoch carries a time scale label, `tdb` by default, and never converts between
 scales. Handing it a time object such as an `astropy.time.Time` on a different scale
