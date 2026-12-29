@@ -191,7 +191,7 @@ jax.config.update("jax_num_cpu_devices", 4)
 
 ## Quick Reference
 
-This incomplete preamble requires application-specific libraries and imports.
+This preamble assumes yippy and orbix are installed.
 
 ```python notest
 # Standard preamble for application scripts
@@ -204,7 +204,7 @@ set_platform("cpu")
 # Now safe to import JAX-based libraries and do work
 import jax.numpy as jnp
 from yippy import open_yip
-from orbix import ...
+from orbix.system import System
 ```
 
 ### Debugging checklist

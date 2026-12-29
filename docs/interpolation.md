@@ -20,7 +20,11 @@ closer than half of that hold everything, and `ShortRead` gives the value at any
 between them:
 
 ```python
+import jax.numpy as jnp
 from hwoutils import ShortRead
+
+samples = jnp.ones((69, 69))
+x, y = 33.5, 34.25
 
 read = ShortRead(cycles=0.375, count=69)  # samples 0.375 of the finest wave apart
 table = read.filtered(samples)  # (..., y, x), once

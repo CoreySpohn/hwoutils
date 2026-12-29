@@ -15,7 +15,7 @@ libraries (yippy, orbix, coronagraphoto, photomancy):
 - **Image transforms** -- resampling at pixel centers, rotations and
   subpixel shifts via JAX
 - **Array centers** -- the zero-indexed geometric center of an array
-- **Map coordinates** -- B-spline interpolation on regular grids
+- **Map coordinates** -- nearest, linear or Keys cubic interpolation on regular grids
 - **Random draws** -- Poisson counts whose scatter is right for bright light too
 - **Decompositions** -- `eigh`, `eigvalsh`, `svd` and `pinv` of JAX that keep a NaN
 - **Size checks** -- estimate, batch or refuse before a large allocation

@@ -45,11 +45,11 @@ pip install hwoutils
 
 ## Quick Start
 
-This example requires a user-provided PSF array, `psf`, and
+This example uses a point source in one pixel. It requires
 [optixstuff](https://github.com/CoreySpohn/optixstuff), which owns images on pixel grids.
 
-```python notest
-from hwoutils import constants as const
+```python
+import jax.numpy as jnp
 from hwoutils import conversions as conv
 from optixstuff.grids import Image, Measure, PixelGrid, resample
 
@@ -57,6 +57,7 @@ from optixstuff.grids import Image, Measure, PixelGrid, resample
 sep_lod = conv.arcsec_to_lambda_d(5.0, 550.0, 6.0)
 
 # Resample a PSF onto pixels ten times as large. The sum of the light stays the same
+psf = jnp.zeros((640, 640)).at[320, 320].set(1.0)
 fine = PixelGrid.regular(psf.shape, 0.01, "arcsec")
 image = Image(psf, fine, (), Measure.integral(), "flux", "cubic")
 resampled = resample(image, PixelGrid.regular((64, 64), 0.1, "arcsec")).data

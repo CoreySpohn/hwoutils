@@ -80,7 +80,7 @@ library that runs from a git checkout adds its commit, because its version stays
 commit to commit:
 
 ```python continuation
-print(origins(path))  # {'hwoutils.epoch:Epoch': 'hwoutils 3.1.0'}
+print(origins(path))  # library version and, in a checkout, the commit
 ```
 
 `load` looks at the classes that are installed now, and refuses
