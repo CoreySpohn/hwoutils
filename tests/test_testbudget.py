@@ -223,7 +223,7 @@ def test_summary_line_keeps_field_order_and_appends_compile_s(project, precision
     """Fails if compile_s is not appended after the existing summary fields."""
     result = project("", "def test_a():\n    pass\n")
     result.stdout.fnmatch_lines(
-        ["mode=report tests=1 wall=*s peak_rss=*GB compiles=* violations=0 compile_s=*"]
+        ["mode=report tests=1 wall=*s peak_rss=*GiB compiles=* violations=0 compile_s=*"]
     )
     assert float_dtype() == precision
 
@@ -489,7 +489,7 @@ def test_rss_growth_reported(project):
         "    keep.append(buf)\n"
     )
     result = project("rss_growth_report_mb = 50", body, args=("--budget-report",))
-    result.stdout.fnmatch_lines(["*MB  *test_big*"])
+    result.stdout.fnmatch_lines(["*MiB  *test_big*"])
 
 
 def test_trend_line_is_written(project):
